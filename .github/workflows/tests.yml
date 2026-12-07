@@ -38,11 +38,13 @@ jobs:
           create-args: python=3.12
           cache-environment: true
 
-      - name: Install gmpas
+      - name: Install gmpas and its add-ons
         # --no-deps: every dependency came from conda above. Letting pip
         # resolve them again can shadow the conda build of a compiled package
         # with a wheel, which is how a working environment silently breaks.
-        run: pip install -e . --no-deps
+        run: |
+          pip install -e . --no-deps
+          for addon in grid chat tools; do pip install -e "packages/gmpas-$addon" --no-deps; done
 
       - name: Report what is actually installed
         # a failure three steps down is much easier to read with this above it.
@@ -82,7 +84,7 @@ jobs:
       - name: Lint
         run: |
           pip install ruff==0.16.10
-          ruff check src tests
+          ruff check src packages tests
 
   # The suite runs gmpas from the source tree, with every module importable in
   # any order. A user runs the `gmpas` command from an installed wheel, in a
@@ -104,19 +106,42 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
 
-      - name: Build the wheel
+      - name: Build the wheels
         run: |
           python -m pip install --upgrade pip build
           python -m build --wheel --outdir wheelhouse
+          for addon in grid chat tools; do
+            python -m build --wheel --outdir wheelhouse "packages/gmpas-$addon"
+          done
 
-      - name: Install it in a clean environment
-        # outside the checkout, so nothing can be imported from the source tree
+      - name: The core alone, as `pip install gmpas` gives it
+        # outside the checkout, so nothing can be imported from the source
+        # tree; the add-ons are physically absent here, not blocked
+        working-directory: ${{ runner.temp }}
+        env:
+          MPLBACKEND: Agg
+        run: |
+          set -e
+          python -m venv core
+          core/bin/pip install "$GITHUB_WORKSPACE"/wheelhouse/gmpas-[0-9]*.whl
+          core/bin/gmpas --version
+          core/bin/python -c "import gmpas, xarray as xr; assert type(xr.Dataset().mpas).__name__ == 'MpasAccessor'"
+          core/bin/python -c "from gmpas import _addons; assert not any(_addons.have(a) for a in ('grid', 'chat', 'tools'))"
+          core/bin/python -c "import numpy as np, xarray as xr; xr.Dataset({'t2m': (('lat', 'lon'), np.ones((3, 4)))}, coords={'lat': [0.0, 1.0, 2.0], 'lon': [0.0, 1.0, 2.0, 3.0]}).to_netcdf('grid.nc')"
+          set +e
+          core/bin/gmpas info grid.nc 2> hint.txt; code=$?
+          set -e
+          cat hint.txt
+          test "$code" = 1 && grep -q 'pip install "gmpas\[grid\]"' hint.txt
+
+      - name: Install everything in a clean environment
+        # the four wheels just built, given as files so pip takes these and
+        # not the released gmpas of the same version on PyPI
         run: |
           python -m venv "$RUNNER_TEMP/user"
-          "$RUNNER_TEMP/user/bin/pip" install wheelhouse/gmpas-*.whl
-          if [ "${{ matrix.python }}" != "3.10" ]; then
-            "$RUNNER_TEMP/user/bin/pip" install "zarr>=3"
-          fi
+          "$RUNNER_TEMP/user/bin/pip" install wheelhouse/gmpas-[0-9]*.whl \
+            wheelhouse/gmpas_grid-*.whl wheelhouse/gmpas_chat-*.whl \
+            wheelhouse/gmpas_tools-*.whl "metpy>=1.6"
 
       - name: Run gmpas as a user would
         working-directory: ${{ runner.temp }}

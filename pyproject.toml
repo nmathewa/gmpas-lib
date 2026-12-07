@@ -45,24 +45,27 @@ dependencies = [
     "cartopy>=0.22",
     "pillow>=9.0",
     "cmocean>=4.0",        # cmo.* palettes (MIT)
-    "metpy>=1.6",          # mpcalc.* in scripts and chat; imported only when used (BSD)
 ]
 
 [project.scripts]
 gmpas = "gmpas.cli:main"
 
 [project.optional-dependencies]
-# Conservative remapping needs ESMF_RegridWeightGen on PATH and optionally
-# ncremap. Both are executables, not Python packages, so pip cannot install
-# them, and neither is brought in by environment.yml either -- load your
-# system's builds instead; see docs/REMAPPING.md.
-# Asking for a view in words needs nothing more: chat talks plain HTTP to the
-# server named in chat.conf (docs/chat.md). The extra is kept, empty, so
-# `pip install "gmpas[chat]"` from older instructions still works.
-chat = []
-# Zarr stores (a `.zarr` directory) in the lat/lon viewer. zarr 3 needs
-# Python 3.11 or newer.
-zarr = ["zarr>=3; python_version >= '3.11'"]
+# gmpas itself is the MPAS viewer. The rest are add-ons, each its own package
+# built from packages/ in this repository and released with the same version,
+# pinned here so an install can never mix two releases:
+#   grid   the lat/lon viewer: netCDF grids (ERA5, CMIP, satellite) and Zarr
+#   chat   the chat panel, with API models (docs/chat.md)
+#   tools  remap, scrip, target and the prep tools that make and change meshes;
+#          remapping also needs ESMF_RegridWeightGen on PATH (docs/REMAPPING.md)
+#   calc   MetPy, for mpcalc.* calculations in scripts and chat
+grid = ["gmpas-grid==0.9.0"]
+chat = ["gmpas-chat==0.9.0"]
+tools = ["gmpas-tools==0.9.0"]
+calc = ["metpy>=1.6"]
+all = ["gmpas[grid,chat,tools,calc]"]
+# Zarr stores come with the lat/lon viewer; the old extra name still works.
+zarr = ["gmpas[grid]"]
 test = ["pytest>=7.0"]
 dev = ["gmpas[test]", "ruff>=0.4"]
 # The Read the Docs site (.readthedocs.yaml, docs/conf.py).
@@ -74,7 +77,7 @@ Homepage = "https://github.com/nmathewa/gmpas-lib"
 Issues = "https://github.com/nmathewa/gmpas-lib/issues"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/gmpas", "src/gmpas_chat", "src/gmpas_grid", "src/gmpas_tools"]
+packages = ["src/gmpas"]
 
 [tool.hatch.build.targets.sdist]
 # The web demo's dataset and its baked output are for GitHub Pages, not for
@@ -86,7 +89,8 @@ packages = ["src/gmpas", "src/gmpas_chat", "src/gmpas_grid", "src/gmpas_tools"]
 # the exclude silently does not apply. Checked by tests/test_packaging.py,
 # because the failure is invisible until someone downloads the sdist.
 # The docs videos are for Read the Docs, and about 5 MB.
-exclude = ["docs/demo/data/**", "docs/demo/site/**", "docs/_static/**"]
+# The add-ons in packages/ are their own distributions, each with its own sdist.
+exclude = ["docs/demo/data/**", "docs/demo/site/**", "docs/_static/**", "packages/**"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

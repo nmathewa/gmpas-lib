@@ -3,6 +3,7 @@
 #   conda env create -f environment.yml
 #   conda activate gmpas
 #   pip install -e . --no-deps
+#   for a in grid chat tools; do pip install -e packages/gmpas-$a --no-deps; done
 #
 # The scientific stack comes from conda-forge because cartopy and netCDF4 are
 # much easier to install that way than from pip. All of it below is a Python
@@ -36,10 +37,10 @@ dependencies:
   - cmocean >=4.0          # cmo.* palettes offered by --generic
 
   # calculations in scripts and chat: mpcalc.wind_speed(u, v) and the rest,
-  # with units (a core dependency in pyproject.toml, imported only when used)
+  # with units (gmpas[calc] in pyproject.toml, imported only when used)
   - metpy >=1.6
 
-  # Zarr stores (`gmpas view q.zarr`), the optional gmpas[zarr]; needs
+  # Zarr stores (`gmpas view q.zarr`), part of gmpas[grid]; needs
   # Python 3.11 or newer
   - zarr >=3
 

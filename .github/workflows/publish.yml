@@ -29,9 +29,13 @@ jobs:
         run: |
           python -m pip install --upgrade build
           python -m build
+          # the add-ons: one release builds and uploads all four, at one version
+          for addon in grid chat tools; do
+            python -m build "packages/gmpas-$addon" --outdir dist
+          done
 
-      # pyproject.toml and __init__.py are already checked against each other by
-      # test_version.py. Nothing checks either against the *tag*, and a mismatch
+      # pyproject.toml, the add-ons' pyprojects and __init__.py are already
+      # checked against each other by test_version.py. Nothing checks either against the *tag*, and a mismatch
       # here is the expensive kind: PyPI filenames are immutable, so publishing
       # 0.4.6 under tag v0.4.7 cannot be corrected, only yanked.
       - name: Check the tag matches the package version
@@ -63,7 +67,10 @@ jobs:
     # Trusted publishing: PyPI verifies this workflow's OIDC identity instead of
     # checking a token, so there is no secret in the repo to leak or rotate. The
     # environment name is part of what PyPI matches on -- it must stay `pypi`
-    # unless the publisher on PyPI is changed to agree.
+    # unless the publisher on PyPI is changed to agree. Each of the four PyPI
+    # projects (gmpas, gmpas-grid, gmpas-chat, gmpas-tools) needs this workflow
+    # registered as its trusted publisher; a new project can be registered as
+    # a "pending publisher" before its first upload.
     environment:
       name: pypi
       url: https://pypi.org/project/gmpas/
