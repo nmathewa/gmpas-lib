@@ -23,7 +23,7 @@ import pytest
 
 from conftest import write_mesh
 from gmpas.config import TargetDomain
-from gmpas.remap import Weights, ensure_weights
+from gmpas.remap import RemapError, Weights, ensure_weights
 
 pytestmark = pytest.mark.skipif(
     shutil.which("ESMF_RegridWeightGen") is None,
@@ -47,6 +47,16 @@ def test_esmf_generates_weights_gmpas_can_load_and_apply(tmp_path):
                                          method="conserve")
     assert built is True
     assert weights_path.exists()
+
+    # ESMF's own weight file records both grids' centres: reusing it for the
+    # same mesh and domain must pass the centre check, and a moved domain of
+    # the same size must not
+    again, built = ensure_weights(mesh_path, domain, tmp_path, method="conserve")
+    assert built is False and again == weights_path
+    moved = TargetDomain(nlat=6, nlon=12, startlat=-2.0, endlat=2.0,
+                         startlon=20.0, endlon=28.0)
+    with pytest.raises(RemapError, match="different target grid"):
+        ensure_weights(mesh_path, moved, tmp_path, method="conserve")
 
     weights = Weights.load(weights_path)
     assert weights.n_a == len(centres)

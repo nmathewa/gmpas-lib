@@ -22,6 +22,7 @@ from pathlib import Path
 import numpy as np
 import xarray as xr
 
+from . import netcdf
 from .config import TargetDomain
 from .data import is_time_dim
 from .mesh import GLOBAL_COVERAGE
@@ -349,6 +350,86 @@ def _run_streaming(cmd, cwd, quiet: bool) -> tuple[int, list[str]]:
     return proc.returncode, list(tail)
 
 
+#: How far two grids' cell centres may differ, in degrees, and still be the
+#: same grid: far below any cell, far above float round-off.
+CENTRE_TOLERANCE_DEG = 1e-4
+
+
+def _centres(path: Path, prefix: str) -> tuple[np.ndarray, np.ndarray] | None:
+    """(lon, lat) cell centres in degrees from a weight file's `xc_<a|b>`,
+    `yc_<a|b>`, or from a SCRIP grid's `grid_center_*`; None when the file
+    has neither or cannot be read."""
+    import netCDF4
+
+    try:
+        with netcdf.LOCK, netCDF4.Dataset(path) as nc:
+            names = (f"xc_{prefix}", f"yc_{prefix}") if prefix else \
+                ("grid_center_lon", "grid_center_lat")
+            if not all(n in nc.variables for n in names):
+                return None
+            out = []
+            for n in names:
+                v = nc[n]
+                values = np.asarray(v[:], dtype=np.float64)
+                if str(getattr(v, "units", "degrees")).lower().startswith("rad"):
+                    values = np.degrees(values)
+                out.append(values)
+            return out[0], out[1]
+    except Exception:
+        return None
+
+
+def _same_centres(have, want) -> bool:
+    lon_a, lat_a = have
+    lon_b, lat_b = want
+    if lon_a.shape != lon_b.shape:
+        return False
+    dlon = np.abs((lon_a - lon_b + 180.0) % 360.0 - 180.0)
+    return bool(np.all(dlon <= CENTRE_TOLERANCE_DEG)
+                and np.all(np.abs(lat_a - lat_b) <= CENTRE_TOLERANCE_DEG))
+
+
+def _check_reused(weights: Path, mesh_path, domain: TargetDomain) -> None:
+    """Refuse to reuse weights made for another target or another mesh.
+
+    The size check in `remap_series` catches a target with a different number
+    of points. This catches the silent case it cannot: the same number of
+    points somewhere else -- the region moved, the mesh regenerated with the
+    same cell count -- where stale weights would put every value in the
+    wrong place without an error. The grids' centres are read from the
+    weight file itself (ESMF writes them) or from the SCRIP files gmpas wrote
+    beside it; a file with neither is reused as before."""
+    out_dir = weights.parent
+    lon2, lat2 = np.meshgrid(domain.lons(), domain.lats())
+    target = (lon2.ravel(), lat2.ravel())
+    built = _centres(weights, "b") or _centres(out_dir / "dst.scrip.nc", "")
+    if built is not None and not _same_centres(built, target):
+        raise RemapError(
+            f"{weights} was built for a different target grid than "
+            f"target_domain now describes ({domain}): the cell centres do not "
+            f"match. Rebuild the weights with --force-weights, or remap into a "
+            f"new output directory.")
+    source = _mesh_centres(mesh_path)
+    built = _centres(weights, "a") or _centres(out_dir / "src.scrip.nc", "")
+    if source is not None and built is not None and not _same_centres(built, source):
+        raise RemapError(
+            f"{weights} was built for a different mesh than {Path(mesh_path).name}: "
+            f"the cell centres do not match. Rebuild the weights with "
+            f"--force-weights, or remap into a new output directory.")
+
+
+def _mesh_centres(mesh_path) -> tuple[np.ndarray, np.ndarray] | None:
+    """The MPAS mesh's cell centres in degrees, or None when unreadable."""
+    import netCDF4
+
+    try:
+        with netcdf.LOCK, netCDF4.Dataset(mesh_path) as nc:
+            return (np.degrees(np.asarray(nc["lonCell"][:], dtype=np.float64)),
+                    np.degrees(np.asarray(nc["latCell"][:], dtype=np.float64)))
+    except Exception:
+        return None
+
+
 def ensure_weights(mesh_path, domain: TargetDomain, out_dir,
                    method: str = "conserve", force: bool = False,
                    ranks: int = 1, quiet: bool = False) -> tuple[Path, bool]:
@@ -367,6 +448,7 @@ def ensure_weights(mesh_path, domain: TargetDomain, out_dir,
     weights = out_dir / f"map_{method}.nc"
 
     if weights.exists() and not force:
+        _check_reused(weights, mesh_path, domain)
         if not quiet:
             print(f"  weights: reusing {weights}")
         return weights, False

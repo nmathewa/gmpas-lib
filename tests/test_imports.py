@@ -100,3 +100,16 @@ def test_a_command_runs_in_a_fresh_process(tmp_path):
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert out.returncode == 0, out.stderr[-2000:]
     assert "cells     : 2" in out.stdout
+
+
+def test_a_reader_that_stops_early_gets_no_error(tmp_path):
+    """`gmpas info file | head`: a closed pipe ends the command quietly."""
+    from conftest import write_mesh
+
+    path = write_mesh(tmp_path / "mesh.nc", [(0.0, 0.0), (10.0, 0.0)])
+    code = ("import sys; from gmpas.cli import main; "
+            f"sys.exit(main(['info', {str(path)!r}]))")
+    cmd = f"{sys.executable!s} -c \"{code}\" | head -c 1"
+    out = subprocess.run(cmd, shell=True, capture_output=True, text=True,
+                         executable="/bin/bash")
+    assert "Broken pipe" not in out.stderr and "Traceback" not in out.stderr, out.stderr

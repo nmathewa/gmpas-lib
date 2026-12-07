@@ -83,3 +83,64 @@ jobs:
         run: |
           pip install ruff==0.16.10
           ruff check src tests
+
+  # The suite runs gmpas from the source tree, with every module importable in
+  # any order. A user runs the `gmpas` command from an installed wheel, in a
+  # fresh process -- and gmpas once shipped a start-up crash past 1,600
+  # passing tests (a circular import only the command's own import order hit).
+  # So: build the wheel, install it into a clean environment with pip, as a
+  # user would, and run real commands.
+  wheel:
+    name: installed wheel · ${{ matrix.os }} · python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.10", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Build the wheel
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build --wheel --outdir wheelhouse
+
+      - name: Install it in a clean environment
+        # outside the checkout, so nothing can be imported from the source tree
+        run: |
+          python -m venv "$RUNNER_TEMP/user"
+          "$RUNNER_TEMP/user/bin/pip" install wheelhouse/gmpas-*.whl
+          if [ "${{ matrix.python }}" != "3.10" ]; then
+            "$RUNNER_TEMP/user/bin/pip" install "zarr>=3"
+          fi
+
+      - name: Run gmpas as a user would
+        working-directory: ${{ runner.temp }}
+        env:
+          MPLBACKEND: Agg
+        run: |
+          set -e
+          G="$RUNNER_TEMP/user/bin"
+          "$G/gmpas" --version
+          "$G/python" - <<'EOF'
+          import numpy as np, xarray as xr
+          lat, lon = np.arange(-30.0, 31.0, 10.0), np.arange(0.0, 360.0, 30.0)
+          t = 280 + 10 * np.cos(np.radians(lat))[None, :, None] * np.ones((2, 1, lon.size))
+          xr.Dataset({"t2m": (("time", "lat", "lon"), t, {"units": "K"})},
+                     coords={"time": np.array(["2012-01-01", "2012-01-02"], "datetime64[ns]"),
+                             "lat": lat, "lon": lon}).to_netcdf("grid.nc")
+          EOF
+          "$G/gmpas" info grid.nc
+          "$G/gmpas" plot grid.nc t2m -o t2m.png
+          test -s t2m.png
+          "$G/python" -c "import gmpas, xarray as xr; assert type(xr.Dataset().mpas).__name__ == 'MpasAccessor'"
+          "$G/python" -c "import metpy.calc; from gmpas import places, variables; assert places.lookup('united states'); assert variables.lookup('qv', model='mpas')"
+          if [ "${{ matrix.python }}" != "3.10" ]; then
+            "$G/python" -c "import xarray as xr; xr.open_dataset('grid.nc').to_zarr('grid.zarr', zarr_format=3)"
+            "$G/gmpas" info grid.zarr
+          fi
+

@@ -964,3 +964,54 @@ def test_the_mpi_flavour_is_read_from_esmf_mk(tmp_path, monkeypatch):
     # unchanged: mpiuni is still the one that rules out MPI entirely
     assert remap_mod._esmf_supports_mpi(_fake_esmf(tmp_path, "mpiuni")) is False
     assert remap_mod._esmf_supports_mpi("/nonexistent/esmf") is None
+
+
+def _centred_weights(path, domain, mesh_lonlat):
+    """A weight file that records its grids' centres, as ESMF's do."""
+    lon2, lat2 = np.meshgrid(domain.lons(), domain.lats())
+    n_b, n_a = domain.size, len(mesh_lonlat)
+    xr.Dataset({
+        "row": ("n_s", np.array([1], dtype=np.int32)),
+        "col": ("n_s", np.array([1], dtype=np.int32)),
+        "S": ("n_s", np.array([1.0])),
+        "area_a": ("n_a", np.ones(n_a)), "area_b": ("n_b", np.ones(n_b)),
+        "frac_a": ("n_a", np.ones(n_a)), "frac_b": ("n_b", np.ones(n_b)),
+        "xc_b": ("n_b", lon2.ravel(), {"units": "degrees"}),
+        "yc_b": ("n_b", lat2.ravel(), {"units": "degrees"}),
+        "xc_a": ("n_a", np.array([p[0] for p in mesh_lonlat]), {"units": "degrees"}),
+        "yc_a": ("n_a", np.array([p[1] for p in mesh_lonlat]), {"units": "degrees"}),
+    }).to_netcdf(path)
+
+
+def test_weights_for_another_target_of_the_same_size_are_refused(tmp_path):
+    """The same number of points somewhere else passes a size check and would
+    put every value in the wrong place: the centres say it is not the grid."""
+    cells = [(0.0, 0.0), (5.0, 0.0)]
+    mesh = write_mesh(tmp_path / "m.nc", cells)
+    built_for = TargetDomain(4, 8, -2.0, 2.0, 0.0, 8.0)
+    _centred_weights(tmp_path / "map_conserve.nc", built_for, cells)
+
+    path, built = ensure_weights(mesh, built_for, tmp_path, quiet=True)
+    assert built is False                                     # same grid: reused
+    moved = TargetDomain(4, 8, -2.0, 2.0, 20.0, 28.0)          # same size, elsewhere
+    assert moved.size == built_for.size
+    with pytest.raises(RemapError, match="different target grid.*--force-weights"):
+        ensure_weights(mesh, moved, tmp_path, quiet=True)
+
+
+def test_weights_for_another_mesh_of_the_same_size_are_refused(tmp_path):
+    domain = TargetDomain(4, 8, -2.0, 2.0, 0.0, 8.0)
+    _centred_weights(tmp_path / "map_conserve.nc", domain, [(0.0, 0.0), (5.0, 0.0)])
+    other = write_mesh(tmp_path / "other.nc", [(30.0, 10.0), (35.0, 10.0)])
+    with pytest.raises(RemapError, match="different mesh than other.nc"):
+        ensure_weights(other, domain, tmp_path, quiet=True)
+
+
+def test_the_scrip_files_beside_the_weights_are_checked_when_the_weights_say_nothing(
+        tmp_path):
+    built_for = TargetDomain(4, 8, -2.0, 2.0, 0.0, 8.0)
+    (tmp_path / "map_conserve.nc").write_bytes(b"not a weight file with centres")
+    built_for.to_scrip(tmp_path / "dst.scrip.nc")
+    with pytest.raises(RemapError, match="different target grid"):
+        ensure_weights(tmp_path / "unused.nc", TargetDomain(4, 8, -2.0, 2.0, 10.0, 18.0),
+                       tmp_path, quiet=True)

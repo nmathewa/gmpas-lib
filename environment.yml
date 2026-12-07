@@ -35,6 +35,14 @@ dependencies:
   - pillow                # palette PNG encoding for the viewer
   - cmocean >=4.0          # cmo.* palettes offered by --generic
 
+  # calculations in scripts and chat: mpcalc.wind_speed(u, v) and the rest,
+  # with units (a core dependency in pyproject.toml, imported only when used)
+  - metpy >=1.6
+
+  # Zarr stores (`gmpas view q.zarr`), the optional gmpas[zarr]; needs
+  # Python 3.11 or newer
+  - zarr >=3
+
   # development
   - pytest >=7.0
   - ruff >=0.4

@@ -1272,6 +1272,13 @@ def main(argv=None) -> int:
     except (RemapError, MeshCacheError, GenerateError) as exc:
         print(f"\ngmpas: {exc}", file=sys.stderr)
         return 1
+    except BrokenPipeError:
+        # `gmpas info big.nc | head`: the reader has what it wanted. Say
+        # nothing, and point stdout at nothing so Python's own flush at exit
+        # does not raise the same error again with a traceback
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stdout.fileno())
+        return 0
     except (OSError, KeyError, ValueError) as exc:
         # OSError rather than FileNotFoundError alone: a file that is present
         # but unreadable -- truncated mid-transfer, still being written by a
