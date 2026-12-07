@@ -1005,7 +1005,8 @@ def _ask(text: str, meta: dict, current: str = "", cfg: dict | None = None,
     [{"request": ..., "reply": ...}], so that "no, the other one" does. Returns
     {"script": the text, "state": what `gmpas.script.resolve` made of it}; a
     request that is a script already is applied as written, with no model
-    asked, and the answer says so with "direct": True.
+    asked, and the answer says so with "direct": True; so is one code reads
+    whole (gmpas_chat.parse), with "parsed": True as well.
     Raises ChatError when there is no usable script after one retry.
     `record`, when given, is filled with what is logged: the rounds, the
     tool calls of an agent run, the outcome.
@@ -1018,10 +1019,17 @@ def _ask(text: str, meta: dict, current: str = "", cfg: dict | None = None,
     direct = _direct(text, meta, current)
     if direct is not None:
         return direct
+    parsed, unread = _parsed(text, meta, current)
+    if parsed is not None:
+        if record is not None:
+            record.update({"request": text, "parsed": True, "script": parsed["script"]})
+        return parsed
     if cfg is None:
         cfg = load_config()
     if cfg is None:
-        raise ChatError(f"no model is configured; write {config_path()}")
+        # with no model, the requests gmpas reads itself are still answered
+        raise ChatError(f"gmpas did not read this alone ({'; '.join(unread)}) and no "
+                        f"model is configured to ask; write {config_path()}", kind="said")
     asked = text if not current.strip() else \
         f"The view now:\n{current.strip()}\n\nRequest: {text}"
     for named in (_named_places(text), _named_levels(text, meta), _named_features(text)):
@@ -1169,6 +1177,29 @@ def _direct(text: str, meta: dict, current: str) -> dict | None:
     if not state:
         return None
     return {"script": _noted(written, state), "state": state, "direct": True}
+
+
+def _parsed(text: str, meta: dict, current: str) -> tuple[dict | None, list[str]]:
+    """A request code reads whole -- "sst over Japan", "temperature at 850
+    hPa, red to blue" -- applied with no model asked (gmpas_chat.parse), and
+    what it could not place: (None, words) for one it cannot read, or whose
+    script the checker refuses."""
+    from . import parse
+
+    got = parse.read(text, meta, current)
+    unread = [w for w in got["leftover"] if w] or ["nothing it could place"]
+    if got["script"] is None:
+        return None, ["not placed: " + ", ".join(unread)]
+    shown = _shown(current, meta)
+    try:
+        written, state = _script.read(got["script"], meta, shown)
+        _fits(state, shown, meta)
+    except _script.ScriptError as exc:
+        return None, [str(exc)]
+    if not state:
+        return None, ["it changes nothing"]
+    return {"script": _noted(written, state), "state": state, "direct": True,
+            "parsed": True}, []
 
 
 def _shown(current: str, meta: dict):

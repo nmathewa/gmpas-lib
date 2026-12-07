@@ -109,7 +109,8 @@ filterwarnings = [
 
 [tool.ruff]
 line-length = 92
-src = ["src", "tests"]
+src = ["src", "tests", "packages/gmpas-grid/src", "packages/gmpas-chat/src",
+       "packages/gmpas-tools/src"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "NPY"]

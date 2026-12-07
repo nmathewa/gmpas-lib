@@ -2871,9 +2871,11 @@ function chatBoot(){
   $("#cfgpath").textContent=c.path||"chat.conf";
   $("#chathint").style.whiteSpace="pre-wrap";
   if(c.error || !c.configured){
-    $("#chatGo").disabled=true; $("#chatAll").style.display="none";
+    // with no model, gmpas still reads plain requests itself (gmpas_chat.parse)
+    $("#chatGo").disabled=false; $("#chatAll").style.display="none";
     $("#chatcfg").open=true;
-    chatSay(c.error || "name a model below to ask in words", !!c.error);
+    chatSay(c.error || "gmpas reads plain requests itself; name a model below for the rest",
+            !!c.error);
     return;
   }
   $("#chatGo").disabled=false; $("#chatAll").style.display="";
@@ -2908,7 +2910,7 @@ async function chatAsk(){
   if(!text || !cur || $("#chatGo").disabled) return;
   $("#chatGo").disabled=true; $("#chatText").value="";
   chatLine("q", text);
-  const a=chatLine("a", `asking ${M.chat.model}\\u2026`);
+  const a=chatLine("a", M.chat.model ? `asking ${M.chat.model}\\u2026` : "reading\\u2026");
   try{
     const r=await fetch("api/chat?"+new URLSearchParams({text, script:scriptText(),
       history:JSON.stringify(CHAT.slice(-6))}));
@@ -2923,6 +2925,7 @@ async function chatAsk(){
       return; }
     $("#scriptBox").value=d.script;
     a.textContent=d.script.trim();
+    if(d.parsed) chatLine("ran", "read by gmpas itself; no model was asked");
     // what the view now reads, in xarray: the transcript (gmpas.transcript)
     if(d.ran) chatLine("ran", d.ran.trim()).title="the data this view reads, as xarray";
     const ok=await scriptRun(d.script);

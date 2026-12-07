@@ -26,6 +26,9 @@ META = {
     "colour_options": {"levels": {}},
 }
 CFG = {"url": "http://nowhere", "model": "stand-in", "timeout": 5.0, "log": "off"}
+#: A request in words that gmpas does not read alone (gmpas_chat.parse), so a
+#: model is asked: what these tests are about.
+ASK = "the temperature, as a forecaster would show it"
 
 
 def _says(*replies):
@@ -49,7 +52,8 @@ def test_a_reply_becomes_a_checked_script():
 
 def test_the_model_is_told_the_file_and_the_view():
     post = _says("time = -1\n")
-    chat.ask("the last step", META, current="var = t2m\ntime = 0\n", cfg=CFG, post=post)
+    chat.ask("the last step, as a forecaster would", META, current="var = t2m\ntime = 0\n",
+             cfg=CFG, post=post)
     system, user = post.seen[0]
     assert "t2m: 2 m temperature [K]" in system["content"]
     assert "u: zonal wind [m s-1]; 5 levels on level, numbered 0 to 4" in system["content"]
@@ -238,7 +242,7 @@ def test_a_request_that_fails_is_kept_with_why(tmp_path):
     with pytest.raises(chat.ChatError):
         chat.ask("rainfall", META, cfg={**CFG, "log": str(log)},
                  post=_says("# no rainfall in this file\n"))
-    chat.ask("temperature", META, cfg={**CFG, "log": str(log)}, post=_says("var = t2m\n"))
+    chat.ask(ASK, META, cfg={**CFG, "log": str(log)}, post=_says("var = t2m\n"))
     first, second = _lines(log)
     assert first["error"] == "no rainfall in this file" and "script" not in first
     assert second["script"] == "var = t2m\n"
@@ -249,7 +253,7 @@ def test_log_off_keeps_nothing_and_a_log_that_cannot_be_written_is_not_fatal(tmp
     blocked = tmp_path / "file"
     blocked.write_text("")
     cfg = {**CFG, "log": str(blocked / "under-a-file" / "chat.jsonl")}
-    assert chat.ask("temperature", META, cfg=cfg, post=_says("var = t2m\n"))["script"]
+    assert chat.ask(ASK, META, cfg=cfg, post=_says("var = t2m\n"))["script"]
 
 
 def test_the_log_goes_to_the_data_directory_by_default(monkeypatch, tmp_path):
@@ -292,7 +296,7 @@ def model_server():
 
 def test_ollama_is_asked_without_streaming(model_server):
     url, seen = model_server
-    got = chat.ask("temperature", META,
+    got = chat.ask(ASK, META,
                    cfg={"url": url, "model": "m", "timeout": 5.0, "log": "off"})
     assert got["state"]["var"] == "t2m"
     path, body, auth = seen[0]
@@ -303,21 +307,21 @@ def test_ollama_is_asked_without_streaming(model_server):
 def test_the_key_is_sent_as_a_bearer_token(model_server):
     url, seen = model_server
     cfg = {"url": url, "model": "m", "key": "secret", "timeout": 5.0, "log": "off"}
-    assert chat.ask("temperature", META, cfg=cfg)["state"]["var"] == "t2m"
+    assert chat.ask(ASK, META, cfg=cfg)["state"]["var"] == "t2m"
     assert seen[0][2] == "Bearer secret"
 
 
 def test_a_server_error_is_reported_with_what_it_said(model_server):
     url, _ = model_server
     with pytest.raises(chat.ChatError, match="404.*not found"):
-        chat.ask("temperature", META, cfg={"url": url, "model": "missing",
+        chat.ask(ASK, META, cfg={"url": url, "model": "missing",
                                            "timeout": 5.0, "log": "off"})
 
 
 def test_no_server_is_reported_as_no_answer():
     cfg = {"url": "http://127.0.0.1:9", "model": "m", "timeout": 2.0, "log": "off"}
     with pytest.raises(chat.ChatError, match="no answer from the model server"):
-        chat.ask("temperature", META, cfg=cfg)
+        chat.ask(ASK, META, cfg=cfg)
 
 
 @pytest.fixture
@@ -357,7 +361,7 @@ def test_an_openai_compatible_server_is_asked_at_chat_completions(api_server):
     url, seen = api_server
     cfg = {"provider": "openai", "url": url + "/v1", "model": "m", "key": "secret",
            "timeout": 5.0, "log": "off"}
-    assert chat.ask("temperature", META, cfg=cfg)["state"]["var"] == "t2m"
+    assert chat.ask(ASK, META, cfg=cfg)["state"]["var"] == "t2m"
     path, body, headers = seen[0]
     assert path == "/v1/chat/completions" and headers["authorization"] == "Bearer secret"
     assert body["temperature"] == 0 and body["stream"] is False
@@ -368,7 +372,7 @@ def test_anthropic_gets_the_system_prompt_beside_the_turns(api_server, monkeypat
     url, seen = api_server
     monkeypatch.setenv("GMPAS_CHAT_KEY", "from-env")
     cfg = {"provider": "anthropic", "url": url, "model": "m", "timeout": 5.0, "log": "off"}
-    assert chat.ask("temperature", META, cfg=cfg)["state"]["var"] == "t2m"
+    assert chat.ask(ASK, META, cfg=cfg)["state"]["var"] == "t2m"
     path, body, headers = seen[0]
     assert path == "/v1/messages" and headers["x-api-key"] == "from-env"
     assert headers["anthropic-version"] and body["max_tokens"] > 0
@@ -382,7 +386,7 @@ def test_an_api_error_is_reported_with_what_it_said(api_server, provider):
     cfg = {"provider": provider, "url": url, "model": "missing", "timeout": 5.0,
            "log": "off"}
     with pytest.raises(chat.ChatError, match="404: no such model"):
-        chat.ask("temperature", META, cfg=cfg)
+        chat.ask(ASK, META, cfg=cfg)
 
 
 def test_the_provider_is_named_in_the_file(tmp_path):
@@ -402,7 +406,7 @@ def test_the_provider_is_named_in_the_file(tmp_path):
 def test_think_off_asks_ollama_not_to_reason_and_caps_the_reply(model_server):
     url, seen = model_server
     cfg = {"url": url, "model": "m", "timeout": 5.0, "log": "off", "think": "off"}
-    assert chat.ask("temperature", META, cfg=cfg)["state"]["var"] == "t2m"
+    assert chat.ask(ASK, META, cfg=cfg)["state"]["var"] == "t2m"
     body = seen[0][1]
     assert body["think"] is False
     assert body["options"]["num_predict"] == chat.MAX_REPLY_TOKENS
@@ -537,7 +541,7 @@ def test_an_agent_looks_checks_corrects_and_applies(agent_server, provider, tmp_
 def test_a_plain_reply_ends_an_agent_run(agent_server, provider):
     base, seen, replies = agent_server
     replies.append(_reply(provider, "Here:\nvar = t2m\n"))
-    got = chat.ask("temperature", META, cfg=_cfg(provider, base))
+    got = chat.ask(ASK, META, cfg=_cfg(provider, base))
     assert got["state"]["var"] == "t2m" and len(seen) == 1 and "tools" in seen[0][1]
 
 
@@ -548,7 +552,7 @@ def test_an_agent_that_runs_out_of_steps_is_asked_the_one_shot_way(
     replies += [_reply(provider, "", ("describe_file", {}))] * 2 \
         + [_reply(provider, "var = t2m\n")]
     log = tmp_path / "chat.jsonl"
-    got = chat.ask("temperature", META, cfg=_cfg(provider, base, steps=2, log=str(log)))
+    got = chat.ask(ASK, META, cfg=_cfg(provider, base, steps=2, log=str(log)))
     assert got["state"]["var"] == "t2m" and len(seen) == 3
     assert "tools" in seen[0][1] and "tools" in seen[1][1] and not seen[2][1].get("tools")
     (kept,) = _lines(log)
@@ -563,7 +567,7 @@ def test_a_fault_in_a_tool_call_is_an_answer_the_model_reads(agent_server, provi
         _reply(provider, "", ("check_script", bad), ("lookup", {})),
         _reply(provider, "", ("apply", {"message": "no script"})),
         _reply(provider, "", ("apply", {"script": "var = t2m"}))]
-    got = chat.ask("temperature", META, cfg=_cfg(provider, base))
+    got = chat.ask(ASK, META, cfg=_cfg(provider, base))
     assert got["script"] == "var = t2m\n" and len(seen) == 3
     said = _tool_results(provider, seen[1][1])
     texts = " ".join(text for _, text in said)
@@ -577,7 +581,7 @@ def test_an_applied_script_is_checked_and_the_retry_is_one_shot(agent_server, pr
     base, seen, replies = agent_server
     replies += [_reply(provider, "", ("apply", {"script": "var = sst"})),
                 _reply(provider, "var = t2m\n")]
-    got = chat.ask("temperature", META, cfg=_cfg(provider, base))
+    got = chat.ask(ASK, META, cfg=_cfg(provider, base))
     assert got["script"] == "var = t2m\n" and len(seen) == 2
     assert not seen[1][1].get("tools")
     last = seen[1][1]["messages"][-1]["content"]
@@ -586,7 +590,7 @@ def test_an_applied_script_is_checked_and_the_retry_is_one_shot(agent_server, pr
     replies += [_reply(provider, "", ("apply", {"script": "var = sst"})),
                 _reply(provider, "var = rain\n")]
     with pytest.raises(chat.ChatError, match="refused twice") as err:
-        chat.ask("temperature", META, cfg=_cfg(provider, base))
+        chat.ask(ASK, META, cfg=_cfg(provider, base))
     assert err.value.kind == "refused"
 
 
@@ -605,13 +609,13 @@ def test_agent_off_is_the_one_shot_path(agent_server, provider):
     base, seen, replies = agent_server
     replies.append(_reply(provider, "var = t2m\n"))
     cfg = _cfg(provider, base, agent=False)
-    assert chat.ask("temperature", META, cfg=cfg)["state"]["var"] == "t2m"
+    assert chat.ask(ASK, META, cfg=cfg)["state"]["var"] == "t2m"
     assert len(seen) == 1 and not seen[0][1].get("tools")
 
 
 def test_a_stand_in_for_the_model_is_never_an_agent(agent_server):
     base, seen, _ = agent_server
-    got = chat.ask("temperature", META, cfg=_cfg("openai", base), post=_says("var = t2m\n"))
+    got = chat.ask(ASK, META, cfg=_cfg("openai", base), post=_says("var = t2m\n"))
     assert got["state"]["var"] == "t2m" and not seen
 
 
@@ -629,7 +633,7 @@ def test_an_agent_talks_to_the_configured_url_and_no_other(
         asked.append(req.full_url)
         return real(req, *a, **kw)
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
-    chat.ask("temperature", META, cfg=_cfg(provider, base))
+    chat.ask(ASK, META, cfg=_cfg(provider, base))
     assert asked and all(u.startswith(base) for u in asked)
 
 
@@ -638,7 +642,7 @@ def test_an_agent_reports_a_server_that_fails(agent_server, provider):
     base, _, replies = agent_server
     replies.append({"error": "overloaded"})          # no message in the answer
     with pytest.raises(chat.ChatError, match="no message") as err:
-        chat.ask("temperature", META, cfg=_cfg(provider, base))
+        chat.ask(ASK, META, cfg=_cfg(provider, base))
     assert err.value.kind == "server"
 
 
@@ -674,7 +678,7 @@ def test_the_tools_describe_and_check_without_drawing():
 def test_a_history_that_is_not_a_list_is_none():
     post = _says("var = t2m\n")
     for history in (5, True, "x", {"request": "a", "reply": "b"}):
-        assert chat.ask("temperature", META, cfg=CFG, post=post,
+        assert chat.ask(ASK, META, cfg=CFG, post=post,
                         history=history)["state"]["var"] == "t2m"
         post = _says("var = t2m\n")
 
@@ -682,7 +686,7 @@ def test_a_history_that_is_not_a_list_is_none():
 def test_a_password_in_the_url_is_not_repeated():
     cfg = {**CFG, "url": "http://user:secret@127.0.0.1:9", "timeout": 2.0}
     with pytest.raises(chat.ChatError) as err:
-        chat.ask("temperature", META, cfg=cfg)
+        chat.ask(ASK, META, cfg=cfg)
     assert "secret" not in str(err.value) and "127.0.0.1:9" in str(err.value)
 
 
@@ -700,7 +704,7 @@ def test_a_model_that_takes_no_tools_is_asked_the_one_shot_way(monkeypatch, tmp_
     monkeypatch.setattr(chat, "_post", one_shot)
     log = tmp_path / "chat.jsonl"
     cfg = {**CFG, "agent": True, "log": str(log)}
-    got = chat.ask("temperature", META, cfg=cfg, post=one_shot)
+    got = chat.ask(ASK, META, cfg=cfg, post=one_shot)
     assert got["state"]["var"] == "t2m" and len(sent) == 1
     assert "does not support tools" in json.loads(log.read_text())["no_tools"]
 
@@ -742,7 +746,7 @@ def test_a_busy_server_is_asked_again(flaky_server, monkeypatch):
     url, seen, statuses = flaky_server
     statuses += [429, 503]
     cfg = {"url": url, "model": "m", "timeout": 5.0, "log": "off"}
-    assert chat.ask("temperature", META, cfg=cfg)["state"]["var"] == "t2m"
+    assert chat.ask(ASK, META, cfg=cfg)["state"]["var"] == "t2m"
     assert len(seen) == 3
 
 
@@ -751,7 +755,7 @@ def test_a_server_busy_three_times_is_an_error(flaky_server, monkeypatch):
     url, seen, statuses = flaky_server
     statuses += [503, 503, 503]
     with pytest.raises(chat.ChatError, match="503: busy") as err:
-        chat.ask("temperature", META, cfg={"url": url, "model": "m", "timeout": 5.0,
+        chat.ask(ASK, META, cfg={"url": url, "model": "m", "timeout": 5.0,
                                            "log": "off"})
     assert err.value.kind == "server" and len(seen) == 3
 
@@ -760,7 +764,7 @@ def test_a_server_that_refuses_tools_is_asked_without_them(flaky_server):
     url, seen, statuses = flaky_server
     statuses.append(400)
     cfg = {"url": url, "model": "m", "timeout": 5.0, "log": "off", "agent": True}
-    assert chat.ask("temperature", META, cfg=cfg)["state"]["var"] == "t2m"
+    assert chat.ask(ASK, META, cfg=cfg)["state"]["var"] == "t2m"
     assert "tools" in seen[0] and "tools" not in seen[1]
 
 
@@ -814,8 +818,9 @@ def test_a_script_is_applied_without_asking_the_model(tmp_path, monkeypatch):
         got = chat.ask(text, META, post=never)
         assert got["direct"] is True and got["script"] == text
         assert {k: got["state"][k] for k in want} == want
-    # words, a comment alone, or a script that does not fit go to the model
-    for text in ("show the temperature", "# hi", "level = 9"):
+    # words gmpas does not read alone, a comment alone, or a script that does
+    # not fit go to the model
+    for text in (ASK, "# hi", "level = 9"):
         post = _says("var = t2m\n")
         assert "direct" not in chat.ask(text, META, current="var = u", cfg=CFG, post=post)
         assert post.seen
@@ -890,13 +895,13 @@ def test_the_context_is_read_from_the_file(tmp_path):
 def test_a_reply_that_only_describes_is_nudged_once():
     """Small models write "I will set the level to 850 hPa..." and stop."""
     post = _says("I will show the 2 m temperature for you.", "var = t2m\n")
-    got = chat.ask("temperature", META, cfg=CFG, post=post)
+    got = chat.ask(ASK, META, cfg=CFG, post=post)
     assert got["state"]["var"] == "t2m"
     assert "does nothing yet" in post.seen[1][-1]["content"]
     # nudged once only: a second description is taken as what it says
     post = _says("I will show it.", "I will really show it.")
     with pytest.raises(chat.ChatError, match="I will really show it") as err:
-        chat.ask("temperature", META, cfg=CFG, post=post)
+        chat.ask(ASK, META, cfg=CFG, post=post)
     assert err.value.kind == "said"
     # a `# ` line is an answer, never nudged; neither is a script
     assert not chat._only_describes("# no rain in this file")

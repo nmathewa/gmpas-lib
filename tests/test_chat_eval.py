@@ -16,6 +16,13 @@ from gmpas import script
 CFG = {"url": "http://nowhere", "model": "stand-in", "timeout": 5.0, "log": "off"}
 
 
+@pytest.fixture(autouse=True)
+def _model_answers(monkeypatch):
+    """What is judged here is the stand-in's reply, so a request gmpas reads
+    alone (gmpas_chat.parse) is still put to the stand-in."""
+    monkeypatch.setattr(chat, "_parsed", lambda text, meta, current: (None, []))
+
+
 def _case(ask: str) -> dict:
     return next(c for c in E.CASES if c["ask"] == ask)
 

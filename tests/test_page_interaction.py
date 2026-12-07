@@ -587,3 +587,17 @@ def test_a_big_reduction_declined_reads_nothing(monthly_page, monkeypatch):
                          " || /not read/.test(document.body.innerText)", timeout=15000)
     assert not viewer.reduce_cost("sst.max('time')", 0)["done"]
     assert viewer._reduce_jobs.running() == 0
+
+
+def test_with_no_model_named_a_plain_request_is_read_by_gmpas(page):
+    """The chat answers the requests gmpas reads itself before any model is
+    named (conftest points chat.conf at nothing)."""
+    page.reload(wait_until="networkidle")
+    page.wait_for_function("() => !document.querySelector('#chatGo').disabled",
+                           timeout=15000)
+    page.fill("#chatText", "theta over Japan")
+    page.click("#chatGo")
+    page.wait_for_function(
+        "() => [...document.querySelectorAll('#chatlog .ran')]"
+        ".some(e => e.textContent.includes('no model was asked'))", timeout=15000)
+    assert 'view(region="japan")' in page.input_value("#scriptBox")
