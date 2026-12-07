@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 import xarray as xr
 
-from gmpas.config import (
+from gmpas_tools.config import (
     ConfigError,
     discover,
     read_domain,

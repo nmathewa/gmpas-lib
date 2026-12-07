@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import pytest
 
-from gmpas import chat, places, script
+import gmpas_chat as chat
+from gmpas import places, script
 
 
 def test_a_country_is_its_main_land_and_its_parts_are_places_too():

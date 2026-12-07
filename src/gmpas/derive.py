@@ -205,6 +205,20 @@ _DIMENSION = {"u": "[length] / [time]", "v": "[length] / [time]",
               "relative_humidity": "", "specific_humidity": ""}
 
 
+#: What a MetPy calculation without MetPy installed is told.
+METPY_MISSING = 'MetPy calculations need MetPy: pip install "gmpas[calc]"'
+
+
+def _metpy():
+    """(metpy.calc, metpy.units.units), or KeyError naming the extra."""
+    try:
+        import metpy.calc as mpcalc
+        from metpy.units import units
+    except ModuleNotFoundError:
+        raise KeyError(METPY_MISSING) from None
+    return mpcalc, units
+
+
 def check_units(plan: tuple, units_of: Callable) -> None:
     """That each argument of a MetPy calculation measures what it is for --
     a temperature in K or degC, a relative humidity as a fraction or percent
@@ -212,7 +226,7 @@ def check_units(plan: tuple, units_of: Callable) -> None:
     ("" when unknown). Raises KeyError naming the argument and its units."""
     if plan[0] != "metpy":
         return
-    from metpy.units import units
+    _, units = _metpy()
 
     func, args = plan[1], plan[2]
     for arg, role in zip(args, METPY[func], strict=True):
@@ -242,9 +256,7 @@ def calculate(func: str, args: tuple, get: Callable, about: Callable | None):
     if about is None:
         raise KeyError(f"mpcalc.{func}() needs the fields' units, which this view "
                        f"cannot give")
-    import metpy.calc as mpcalc
-    from metpy.units import units
-
+    mpcalc, units = _metpy()
     given = []
     for arg in args:
         if isinstance(arg, tuple):

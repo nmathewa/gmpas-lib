@@ -39,9 +39,9 @@ from pathlib import Path
 import numpy as np
 import xarray as xr
 
-from ..mesh import MpasMesh
-from ..paths import resolve_path
-from ..style import CMAPS
+from gmpas.mesh import MpasMesh
+from gmpas.paths import resolve_path
+from gmpas.style import CMAPS
 
 #: variables scale_mesh reads and recomputes, beyond mesh identity
 REQUIRED_VARS = (

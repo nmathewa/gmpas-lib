@@ -21,8 +21,8 @@ MARKUP = '<img src=x onerror="window.__ran=1">'
 def page(tmp_path_factory):
     from playwright.sync_api import sync_playwright
 
-    from gmpas.generic import GenericViewer
     from gmpas.viewer import PAGE, _handler, bind
+    from gmpas_grid.viewer import GenericViewer
 
     lat = np.arange(-40.0, 40.1, 5.0)
     lon = np.arange(0.0, 360.0, 5.0)

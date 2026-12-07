@@ -37,14 +37,13 @@ from urllib.parse import parse_qs, urlparse
 
 import numpy as np
 
-from . import chat as _chat
+from . import _addons, timing
 from . import colour as _colour
 from . import data as _data
 from . import derive as _derive
 from . import jobs as _jobs
 from . import layers as _layers
 from . import script as _script
-from . import timing
 from . import variables as _variables
 from .cache import BuildCache
 from .mesh import MpasMesh
@@ -922,7 +921,7 @@ class Viewer:
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
 
-        from .generic import GenericViewer
+        from .plot import hov_axis
 
         da = self.hovmoller(var, level, hov, extent)
         tdim = da.dims[0]
@@ -941,7 +940,7 @@ class Viewer:
             buf = io.BytesIO()
             fig.savefig(buf, format="png", dpi=dpi)
             if meta is not None:
-                meta.update(GenericViewer._hov_axis(fig, ax))
+                meta.update(hov_axis(fig, ax))
             return buf.getvalue()
         finally:
             plt.close(fig)
@@ -1613,8 +1612,12 @@ def _handler(viewer: Viewer, html: str = ""):
             except ValueError:
                 return self._send(b'{"error": "not a form"}', "application/json", 400)
             try:
-                got = _chat.save_settings(given)
-            except _chat.ChatError as exc:
+                chat = _addons.require("chat")
+                got = chat.save_settings(given)
+            except _addons.MissingAddon as exc:
+                return self._send(json.dumps({"error": str(exc)}).encode(),
+                                  "application/json", 400)
+            except chat.ChatError as exc:
                 return self._send(json.dumps({"error": str(exc)}).encode(),
                                   "application/json", 400)
             return self._send(json.dumps(got).encode(), "application/json")
@@ -1639,8 +1642,10 @@ def _handler(viewer: Viewer, html: str = ""):
                             "script": {"keys": _script.keys(),
                                        "startup": _script.startup()}}
                     # the chat panel: the model named in chat.conf, or the
-                    # form that names one. gmpas ships no model
-                    meta["chat"] = _chat.settings()
+                    # form that names one. gmpas ships no model, and with no
+                    # chat add-on there is no panel at all
+                    if _addons.have("chat"):
+                        meta["chat"] = _addons.require("chat").settings()
                     return self._send(json.dumps(meta).encode(), "application/json")
                 if url.path == "/api/dims":
                     return _serve_dims(self, viewer, q)
@@ -1791,13 +1796,18 @@ def _handler(viewer: Viewer, html: str = ""):
                     return self._send(json.dumps(state).encode(), "application/json")
                 if url.path == "/api/chat":
                     try:
+                        chat = _addons.require("chat")
+                    except _addons.MissingAddon as exc:
+                        return self._send(json.dumps({"error": str(exc)}).encode(),
+                                          "application/json", 400)
+                    try:
                         try:
                             said = json.loads(q.get("history") or "[]")
                         except ValueError:
                             said = []
-                        got = _chat.ask(q.get("text", ""), viewer.describe(),
-                                        q.get("script", ""), history=said)
-                    except _chat.ChatError as exc:
+                        got = chat.ask(q.get("text", ""), viewer.describe(),
+                                       q.get("script", ""), history=said)
+                    except chat.ChatError as exc:
                         # `kind` tells the model's own words from a fault
                         return self._send(
                             json.dumps({"error": str(exc), "kind": exc.kind}).encode(),

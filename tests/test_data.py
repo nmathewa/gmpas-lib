@@ -774,7 +774,8 @@ def test_every_series_shares_one_netcdf_lock(tmp_path):
 def test_both_viewers_agree_on_which_dimension_is_time(tmp_path, dim, coord, is_time):
     """The MPAS reader and --generic had two definitions; `t` was time in one
     and a level in the other, so one file read two ways."""
-    from gmpas import data, generic
+    from gmpas import data
+    from gmpas_grid import viewer as generic
 
     coords = {} if coord is None else {dim: (dim, [0.0, 1.0, 2.0], coord)}
     ds = xr.Dataset({"v": ((dim, "x"), np.zeros((3, 2)))}, coords=coords)

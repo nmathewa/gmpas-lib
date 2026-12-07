@@ -7,7 +7,7 @@ import pytest
 import xarray as xr
 
 from conftest import write_mesh
-from gmpas.scrip import TWO_PI, coverage_of, write_scrip
+from gmpas_tools.scrip import TWO_PI, coverage_of, write_scrip
 
 
 def test_it_writes_what_scrip_requires(tmp_path):
@@ -140,7 +140,7 @@ def test_cells_at_the_antimeridian_stay_local(tmp_path):
     from roughly N log N into something closer to N x M.
     """
     from conftest import write_mesh
-    from gmpas.scrip import write_scrip
+    from gmpas_tools.scrip import write_scrip
 
     mesh = tmp_path / "seam.nc"
     write_mesh(mesh, [(147.0, -2.0), (359.5, 0.0), (0.5, 0.0), (180.0, 10.0)],
@@ -158,7 +158,7 @@ def test_cells_at_the_antimeridian_stay_local(tmp_path):
 def test_unwrapping_moves_no_point_on_the_sphere(tmp_path):
     """Shifting a corner by a whole turn must be a relabelling, not a move."""
     from conftest import write_mesh
-    from gmpas.scrip import write_scrip
+    from gmpas_tools.scrip import write_scrip
 
     mesh = tmp_path / "seam.nc"
     write_mesh(mesh, [(359.5, 0.0), (0.5, 0.0)], radius_deg=1.0)

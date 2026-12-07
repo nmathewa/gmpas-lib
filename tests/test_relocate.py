@@ -8,7 +8,7 @@ import xarray as xr
 
 from conftest import write_mesh
 from gmpas.cli import main
-from gmpas.prep.relocate import relocate_mesh
+from gmpas_tools.relocate import relocate_mesh
 
 #: variables that must come out byte-for-byte identical to the source --
 #: everything a rotation doesn't touch (see relocate.py's module docstring)

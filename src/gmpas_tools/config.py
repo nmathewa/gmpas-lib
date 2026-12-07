@@ -22,7 +22,7 @@ from pathlib import Path
 import numpy as np
 import xarray as xr
 
-from .paths import resolve_path
+from gmpas.paths import resolve_path
 
 #: keys a target domain must define
 DOMAIN_KEYS = ("nlat", "nlon", "startlat", "endlat", "startlon", "endlon")

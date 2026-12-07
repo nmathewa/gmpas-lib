@@ -90,7 +90,7 @@ def _zarr_kind(path) -> tuple[str, str]:
     """`detect_kind` for a Zarr store: a regular lat/lon grid, by the same
     `_find_axis` the lat/lon reader opens with. MPAS output in Zarr is not
     read: the MPAS reader reads netCDF."""
-    from .generic import _find_axis
+    from .axes import _find_axis
 
     try:
         with netcdf.open_any(path, decode_times=False) as ds:
@@ -159,7 +159,7 @@ def detect_kind(paths, mesh_path: str = "") -> tuple[str, str]:
             return "mpas", f"{what} · mesh {found.name} (beside it)"
         return "mpas", f"{what} · no mesh found beside it"
 
-    from .generic import _find_axis
+    from .axes import _find_axis
 
     try:
         with netcdf.LOCK, xr.open_dataset(first, decode_times=False,

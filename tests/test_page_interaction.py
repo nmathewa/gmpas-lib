@@ -540,8 +540,8 @@ def monthly_page(tmp_path, page):
     """A lat/lon file of three years of monthly fields, on its own page."""
     import pandas as pd
 
-    from gmpas.generic import GenericViewer
     from gmpas.viewer import PAGE, _handler, bind
+    from gmpas_grid.viewer import GenericViewer
 
     lat, lon = np.arange(30.0, -30.1, -5.0), np.arange(0.0, 360.0, 10.0)
     time = pd.date_range("2011-01-01", periods=36, freq="MS")
@@ -561,7 +561,7 @@ def monthly_page(tmp_path, page):
 
 
 def test_a_big_reduction_is_confirmed_then_read_with_progress(monthly_page, monkeypatch):
-    import gmpas.generic as generic
+    import gmpas_grid.viewer as generic
 
     pg, viewer = monthly_page
     monkeypatch.setattr(generic, "REDUCE_ASK_BYTES", 1000)
@@ -576,7 +576,7 @@ def test_a_big_reduction_is_confirmed_then_read_with_progress(monthly_page, monk
 
 
 def test_a_big_reduction_declined_reads_nothing(monthly_page, monkeypatch):
-    import gmpas.generic as generic
+    import gmpas_grid.viewer as generic
 
     pg, viewer = monthly_page
     monkeypatch.setattr(generic, "REDUCE_ASK_BYTES", 1000)

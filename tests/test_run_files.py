@@ -5,8 +5,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from gmpas.generic import _overlap_note
 from gmpas.series import _data_files
+from gmpas_grid.viewer import _overlap_note
 
 
 def _names(names):

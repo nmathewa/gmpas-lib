@@ -17,8 +17,8 @@ import xarray as xr
 
 from gmpas import colour as _colour
 from gmpas import layers as L
-from gmpas.generic import GenericViewer
 from gmpas.viewer import Viewer
+from gmpas_grid.viewer import GenericViewer
 
 EXTENT = (-40, 60, 20, 70)
 

@@ -26,11 +26,12 @@ from urllib.parse import parse_qs, urlparse
 
 import numpy as np
 
-from ..cache import BuildCache
-from ..raster import target_grid
-from ..viewer import PageHandler, _overlay, _png, _px, bind, ramp, reach_lines
+from gmpas.cache import BuildCache
+from gmpas.prep.layout import page
+from gmpas.raster import target_grid
+from gmpas.viewer import PageHandler, _overlay, _png, _px, bind, ramp, reach_lines
+
 from .hfun import GRADIENT_GUIDELINE, Hfun, diagnose
-from .layout import page
 
 #: sequential and perceptually uniform, and the same way round as
 #: `prep view`'s cell_width_km: small grid distance dark, large light. A

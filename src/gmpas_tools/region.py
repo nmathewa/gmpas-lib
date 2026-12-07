@@ -72,8 +72,9 @@ from pathlib import Path
 import numpy as np
 import xarray as xr
 
-from ..mesh import EARTH_RADIUS
-from ..paths import resolve_path
+from gmpas.mesh import EARTH_RADIUS
+from gmpas.paths import resolve_path
+
 from .scale import great_circle_distance, lonlat_to_xyz, xyz_to_lonlat
 
 #: MPAS-Model's own boundary-zone layout (mpas_atm_boundaries.F,
@@ -445,9 +446,9 @@ def plot_region(regional_mesh_path: str | Path, out_png: str | Path) -> Path:
     the relaxation rings form actual rings, not a smear. Returns the PNG
     path.
     """
-    from ..mesh import MpasMesh
-    from ..plot import cell_field
-    from ..style import Style, save_figure
+    from gmpas.mesh import MpasMesh
+    from gmpas.plot import cell_field
+    from gmpas.style import Style, save_figure
 
     path = resolve_path(regional_mesh_path)
     with xr.open_dataset(path, decode_timedelta=False, engine="netcdf4") as ds:

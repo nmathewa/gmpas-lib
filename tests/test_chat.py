@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from gmpas import chat
+import gmpas_chat as chat
 
 META = {
     "variables": [{"name": "t2m", "label": "2 m temperature [K]", "levels": 1},

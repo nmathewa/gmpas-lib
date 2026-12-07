@@ -22,12 +22,13 @@ from pathlib import Path
 import numpy as np
 import xarray as xr
 
-from . import netcdf
+from gmpas import netcdf
+from gmpas.data import is_time_dim
+from gmpas.mesh import GLOBAL_COVERAGE
+from gmpas.series import parse_time
+
 from .config import TargetDomain
-from .data import is_time_dim
-from .mesh import GLOBAL_COVERAGE
 from .scrip import coverage_of, write_scrip
-from .series import parse_time
 
 #: dimensions a field may be stacked along, beyond Time
 LEVEL_PREFIXES = ("nVert", "nSoil", "nIso")

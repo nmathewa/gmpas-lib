@@ -296,3 +296,19 @@ def mesh_structure(mesh: MpasMesh, *, style: Style | None = None,
         title=title or f"{mesh.path.name} — {mesh.n_cells} cells, "
                        f"{width_km.min():.1f}–{width_km.max():.1f} km",
     )
+
+
+def hov_axis(fig, ax) -> dict:
+    """Where each step's row sits in the rendered image, top-down pixels,
+    with the axes' horizontal span -- the page's current-step marker."""
+    import matplotlib.dates as mdates
+
+    tdim, t = ax._gmpas_hov_time
+    dated = np.issubdtype(t.dtype, np.datetime64)
+    ynum = mdates.date2num(t) if dated else t.astype(float)
+    height = fig.bbox.height
+    pts = ax.transData.transform(np.column_stack([np.zeros_like(ynum), ynum]))
+    box = ax.get_window_extent()
+    return {"y": [int(round(height - y)) for y in pts[:, 1]],
+            "box": [int(round(box.x0)), int(round(box.x1)),
+                    int(round(fig.bbox.width)), int(round(height))]}

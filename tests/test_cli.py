@@ -144,7 +144,7 @@ def test_a_lat_lon_plot_takes_the_colour_range(tmp_path, monkeypatch):
     import numpy as np
     import xarray as xr
 
-    import gmpas.generic
+    import gmpas_grid.viewer
 
     path = tmp_path / "grid.nc"
     xr.Dataset({"t2m": (("lat", "lon"), np.arange(12.0).reshape(3, 4))},
@@ -156,7 +156,7 @@ def test_a_lat_lon_plot_takes_the_colour_range(tmp_path, monkeypatch):
         seen.append((vmin, vmax))
         return b"png"
 
-    monkeypatch.setattr(gmpas.generic.GenericViewer, "figure", fake)
+    monkeypatch.setattr(gmpas_grid.viewer.GenericViewer, "figure", fake)
     assert main(["plot", str(path), "t2m", "--vmin", "2", "--vmax", "8",
                  "-o", str(tmp_path / "g.png")]) == 0
     assert seen == [(2.0, 8.0)]

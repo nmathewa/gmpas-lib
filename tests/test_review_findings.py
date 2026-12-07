@@ -19,9 +19,9 @@ import xarray as xr
 
 from conftest import write_mesh
 from gmpas import MpasMesh, native
-from gmpas.generic import GenericViewer
 from gmpas.series import Series
 from gmpas.viewer import PAGE, Viewer, _handler, bind
+from gmpas_grid.viewer import GenericViewer
 
 # a regional mesh: a 9 x 9 patch of cells one degree apart
 PATCH = [(100.0 + i, float(j)) for i in range(9) for j in range(-4, 5)]

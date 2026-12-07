@@ -7,8 +7,9 @@ experiment -- and the run, the mesh it is on, and the distance function that
 produced that mesh are exactly the three things one wants side by side.
 
 So this mounts them together. Each page keeps its own handler, its own routes
-and its own logic, unchanged; this adds a prefix in front of each, an index at
-`/` listing what is available, and a switcher across the top of every page.
+and its own logic, unchanged; this adds a prefix in front of each, and `/` opens the
+first of them -- the run's viewer, or the mesh page when there is no run --
+with no switcher across the page: the mesh page stays at `/mesh/`.
 
 The one thing the pages had to give up is absolute API URLs. A page mounted at
 `/mesh/` that fetched `/api/meta` would reach the wrong viewer, so they now
@@ -19,7 +20,6 @@ they used before.
 
 from __future__ import annotations
 
-import html
 import json
 import sys
 import threading
@@ -29,44 +29,6 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from .viewer import PageHandler
-
-#: inserted right after <body>, so neither page template has to know about it
-_NAV = """
-<div id="gmpas-nav">
-  <a href="/" title="all sources">gmpas</a>
-  __LINKS__
-</div>
-<style>
-#gmpas-nav{position:fixed;top:0;right:0;z-index:99;display:flex;gap:2px;
-  padding:4px 6px;background:#1e2127;border:0 solid #2c313a;border-width:0 0 1px 1px;
-  border-bottom-left-radius:6px;
-  font:11px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
-#gmpas-nav a{color:#9aa3b0;text-decoration:none;padding:4px 8px;border-radius:4px}
-#gmpas-nav a:hover{color:#e6e8ec;background:#252932}
-#gmpas-nav a.on{color:#16181c;background:#5dcaa5}
-</style>
-"""
-
-_INDEX = """<!doctype html>
-<html><head><meta charset="utf-8"><title>gmpas</title>
-<style>
-body{margin:0;font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
-     background:#16181c;color:#e6e8ec;display:flex;align-items:center;
-     justify-content:center;min-height:100vh}
-main{width:min(560px,90vw)}
-h1{font-size:15px;font-weight:500;margin:0 0 2px}
-p.sub{color:#9aa3b0;margin:0 0 20px;font-size:12px}
-a.card{display:block;text-decoration:none;color:inherit;background:#1e2127;
-  border:1px solid #2c313a;border-radius:8px;padding:14px 16px;margin-bottom:8px}
-a.card:hover{border-color:#5dcaa5}
-a.card b{display:block;font-weight:500;margin-bottom:2px}
-a.card span{color:#9aa3b0;font-size:12px}
-</style></head><body><main>
-<h1>gmpas</h1>
-<p class="sub">__COUNT__ on this server &middot; one port, one tunnel</p>
-__CARDS__
-</main></body></html>
-"""
 
 
 @dataclass
@@ -78,37 +40,6 @@ class Source:
     detail: str          # one line on the index card
     handler: object      # a BaseHTTPRequestHandler subclass serving "/" + "api/*"
     warm: object = None  # a Warmup while it is prepared in the background
-
-
-def nav(sources: list[Source], current: str) -> str:
-    links = "".join(
-        f'<a href="/{s.slug}/" class="{"on" if s.slug == current else ""}">'
-        f'{html.escape(s.label)}</a>'
-        for s in sources
-    )
-    return _NAV.replace("__LINKS__", links)
-
-
-def index_page(sources: list[Source]) -> str:
-    cards = "".join(
-        # file names reach the detail line: escaped, so a name cannot add markup
-        f'<a class="card" href="/{s.slug}/"><b>{html.escape(s.label)}</b>'
-        f'<span>{html.escape(s.detail)}</span></a>'
-        for s in sources
-    )
-    n = len(sources)
-    return (_INDEX.replace("__CARDS__", cards)
-                  .replace("__COUNT__", f"{n} source{'' if n == 1 else 's'}"))
-
-
-def with_nav(html: str, sources: list[Source], current: str) -> str:
-    """Splice the switcher into a page without either page knowing about it."""
-    marker = "<body>"
-    at = html.find(marker)
-    if at < 0:                       # not our page; leave it exactly as it is
-        return html
-    at += len(marker)
-    return html[:at] + nav(sources, current) + html[at:]
 
 
 def router(sources: list[Source]):
@@ -135,9 +66,13 @@ def router(sources: list[Source]):
                 return only.handler.do_GET(self)
 
             if url.path in ("", "/"):
-                # built per request: a source still preparing changes its card
-                return self._send(index_page(sources).encode(),
-                                  "text/html; charset=utf-8")
+                # straight to the viewer: the first source is the run when
+                # there is one, and the mesh page is still at /mesh/
+                self.send_response(302)
+                self.send_header("Location", f"/{sources[0].slug}/")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
 
             source = by_slug.get(slug)
             if source is None:
@@ -333,8 +268,6 @@ def build(data_path=None, mesh_path: str = "", hfun_path: str = "",
     Every source is constructed before the server binds, so a bad path is an
     error on the command line rather than a 500 in a browser tab.
     """
-    from .prep.hfunview import HfunViewer, report
-    from .prep.hfunview import _handler as hfun_handler
     from .prep.layout import page as prep_page
     from .prep.meshview import MeshViewer
     from .prep.meshview import _handler as mesh_handler
@@ -360,6 +293,8 @@ def build(data_path=None, mesh_path: str = "", hfun_path: str = "",
                       f"{mv.mesh.path.name} · {mv.mesh.n_cells:,} cells", mv))
 
     if hfun_path:
+        # the hfun page is the tools add-on's: asked for only with an hfun file
+        from gmpas_tools.hfunview import HfunViewer, report
         hv = HfunViewer(hfun_path, nx=nx, ny=ny)
         lines.append(report(hv))
         built.append(("hfun", "hfun",
@@ -370,14 +305,11 @@ def build(data_path=None, mesh_path: str = "", hfun_path: str = "",
     if not built:
         raise ValueError("nothing to view: give a run, a mesh, or an hfun file")
 
-    # the switcher has to name every source, so the list is completed first and
-    # the pages -- which embed it -- are built in a second pass. With only one
-    # source there is nothing to switch to, so the bar is left off entirely
     sources = [Source(slug, label, detail, None)
                for slug, label, detail, _viewer in built]
 
     def dressed(html: str, slug: str) -> str:
-        return html if len(sources) == 1 else with_nav(html, sources, slug)
+        return html                     # no switcher: each page stands alone
 
     for source, (slug, _label, _detail, viewer) in zip(sources, built, strict=False):
         if slug == "run":
@@ -387,6 +319,7 @@ def build(data_path=None, mesh_path: str = "", hfun_path: str = "",
                 viewer, dressed(prep_page(f"gmpas · {viewer.mesh.path.name}"),
                                 slug))
         else:
+            from gmpas_tools.hfunview import _handler as hfun_handler
             source.handler = hfun_handler(
                 viewer, dressed(prep_page(f"gmpas · {viewer.hfun.path.name}"),
                                 slug))
@@ -396,14 +329,13 @@ def build(data_path=None, mesh_path: str = "", hfun_path: str = "",
 
 def _install(source: Source, viewer, sources: list[Source]) -> None:
     """Give `source` the real handler for `viewer`."""
-    from .prep.hfunview import _handler as hfun_handler
     from .prep.layout import page as prep_page
     from .prep.meshview import _handler as mesh_handler
     from .viewer import PAGE
     from .viewer import _handler as run_handler
 
     def dressed(html: str) -> str:
-        return html if len(sources) == 1 else with_nav(html, sources, source.slug)
+        return html                     # no switcher: each page stands alone
 
     if source.slug == "run":
         source.handler = run_handler(viewer, dressed(PAGE))
@@ -411,6 +343,7 @@ def _install(source: Source, viewer, sources: list[Source]) -> None:
         source.handler = mesh_handler(
             viewer, dressed(prep_page(f"gmpas · {viewer.mesh.path.name}")))
     else:
+        from gmpas_tools.hfunview import _handler as hfun_handler
         source.handler = hfun_handler(
             viewer, dressed(prep_page(f"gmpas · {viewer.hfun.path.name}")))
 
@@ -425,7 +358,6 @@ def _build_in_background(data_path, mesh_path, hfun_path, nx, ny):
     them answers 503 until they are ready, and the real pages replace the
     progress page in place.
     """
-    from .prep.hfunview import HfunViewer, report
     from .prep.meshview import MeshViewer
     from .timing import Progress
     from .viewer import Viewer
@@ -434,6 +366,7 @@ def _build_in_background(data_path, mesh_path, hfun_path, nx, ny):
     lines: list[str] = []
     hfun = None
     if hfun_path:                          # small, and a bad one should fail here
+        from gmpas_tools.hfunview import HfunViewer, report
         hfun = HfunViewer(hfun_path, nx=nx, ny=ny)
         lines.append(report(hfun))
 
@@ -451,8 +384,7 @@ def _build_in_background(data_path, mesh_path, hfun_path, nx, ny):
     warm = Warmup(what)
     page = _PREPARING.replace("__WHAT__", what.replace("&", "&amp;").replace("<", "&lt;"))
     for source in sources[:len(slugs)]:
-        html = page if len(sources) == 1 else with_nav(page, sources, source.slug)
-        source.handler = _pending(warm, html)
+        source.handler = _pending(warm, page)
         source.warm = warm
 
     def work():

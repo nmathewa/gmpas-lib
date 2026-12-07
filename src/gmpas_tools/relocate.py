@@ -35,7 +35,8 @@ from pathlib import Path
 import numpy as np
 import xarray as xr
 
-from ..paths import resolve_path
+from gmpas.paths import resolve_path
+
 from .scale import lonlat_to_xyz, spherical_angle, xyz_to_lonlat
 
 #: variables relocate_mesh reads and recomputes, beyond mesh identity

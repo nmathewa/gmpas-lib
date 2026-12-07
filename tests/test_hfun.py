@@ -10,7 +10,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from gmpas.prep.hfun import (
+from gmpas_tools.hfun import (
     DEG_TO_KM,
     GRADIENT_GUIDELINE,
     Hfun,
@@ -214,7 +214,7 @@ def test_the_poles_do_not_produce_an_infinite_gradient(tmp_path):
 
 @pytest.fixture
 def viewer(tmp_path):
-    from gmpas.prep.hfunview import HfunViewer
+    from gmpas_tools.hfunview import HfunViewer
 
     path = write_hfun(tmp_path / "hfun.py", radial(800.0, 2000.0, 6000.0))
     return HfunViewer(path, nx=60, ny=40)

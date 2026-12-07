@@ -74,7 +74,7 @@ Homepage = "https://github.com/nmathewa/gmpas-lib"
 Issues = "https://github.com/nmathewa/gmpas-lib/issues"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/gmpas"]
+packages = ["src/gmpas", "src/gmpas_chat", "src/gmpas_grid", "src/gmpas_tools"]
 
 [tool.hatch.build.targets.sdist]
 # The web demo's dataset and its baked output are for GitHub Pages, not for

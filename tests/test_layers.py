@@ -11,7 +11,7 @@ import pytest
 import xarray as xr
 
 from gmpas import layers as L
-from gmpas.generic import GenericViewer
+from gmpas_grid.viewer import GenericViewer
 
 LAT = np.arange(90, -90.5, -5.0)
 LON = np.arange(0, 360, 5.0)
@@ -474,7 +474,7 @@ def test_every_projection_survives_every_view(gv, projection, extent):
 def test_every_plot_kind_declares_what_its_controls_can_do(gv):
     """The page shows, hides and disables from this table alone, so a kind
     missing from it would silently get the fast map's controls."""
-    from gmpas.generic import KIND_CAPS, KIND_LABELS
+    from gmpas_grid.viewer import KIND_CAPS, KIND_LABELS
 
     assert set(KIND_CAPS) == set(KIND_LABELS)
     keys = {"colour", "options", "pan", "frames", "probe", "gif", "data"}

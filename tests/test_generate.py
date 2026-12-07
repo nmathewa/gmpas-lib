@@ -14,7 +14,7 @@ import shutil
 import numpy as np
 import pytest
 
-from gmpas.prep.generate import (
+from gmpas_tools.generate import (
     GenerateError,
     find_jigsaw,
     generate,
@@ -23,7 +23,7 @@ from gmpas.prep.generate import (
     write_hfun,
     write_jig,
 )
-from gmpas.prep.hfun import Hfun
+from gmpas_tools.hfun import Hfun
 
 COARSE = 200.0
 
@@ -323,7 +323,7 @@ def msh(tmp_path):
 
 def test_the_power_block_is_skipped_not_read_as_points(msh, tmp_path):
     """A real MESH.msh has POWER between POINT and TRIA3."""
-    from gmpas.prep.generate import convert_jigsaw
+    from gmpas_tools.generate import convert_jigsaw
 
     verts, tris, xyz = convert_jigsaw(msh, tmp_path, quiet=True)
 
@@ -340,7 +340,7 @@ def test_the_power_block_is_skipped_not_read_as_points(msh, tmp_path):
 def test_coordinates_pass_through_as_written(msh, tmp_path):
     """The file's own tokens, not floats reformatted by us -- so JIGSAW's
     precision survives the trip to mkgrid intact."""
-    from gmpas.prep.generate import convert_jigsaw
+    from gmpas_tools.generate import convert_jigsaw
 
     verts, _, _ = convert_jigsaw(msh, tmp_path, quiet=True)
     assert "-3881.1824500587131" in verts.read_text()
@@ -349,7 +349,7 @@ def test_coordinates_pass_through_as_written(msh, tmp_path):
 def test_triangle_indices_are_left_alone(msh, tmp_path):
     """JIGSAW writes them 0-based and mkgrid expects what convert_jigsaw
     hands over, so renumbering here would silently corrupt the mesh."""
-    from gmpas.prep.generate import convert_jigsaw
+    from gmpas_tools.generate import convert_jigsaw
 
     _, tris, _ = convert_jigsaw(msh, tmp_path, quiet=True)
     idx = [int(v) for line in tris.read_text().split() for v in [line]]
@@ -358,7 +358,7 @@ def test_triangle_indices_are_left_alone(msh, tmp_path):
 
 
 def test_a_mesh_without_the_sections_is_refused(tmp_path):
-    from gmpas.prep.generate import convert_jigsaw
+    from gmpas_tools.generate import convert_jigsaw
 
     bad = tmp_path / "MESH.msh"
     bad.write_text("MSHID=3;EUCLIDEAN-MESH\nNDIMS=3\n")
@@ -368,7 +368,7 @@ def test_a_mesh_without_the_sections_is_refused(tmp_path):
 
 def test_density_is_one_where_the_mesh_is_finest(msh, tmp_path):
     """MPAS's meshDensity: rho(x) = (h_fine / h(x)) ** 4, so 1.0 at hfun_min."""
-    from gmpas.prep.generate import convert_jigsaw, create_density
+    from gmpas_tools.generate import convert_jigsaw, create_density
 
     # the refinement centre of GENTLE is (0, 0), which is the second point
     hfun = Hfun.load(write_hfun_py(tmp_path / "hfun.py"))
@@ -384,7 +384,7 @@ def test_density_is_one_where_the_mesh_is_finest(msh, tmp_path):
 
 def test_density_recovers_the_distance_function(msh, tmp_path):
     """Inverting rho = (h_min/h)**4 must give back what get_hfun said."""
-    from gmpas.prep.generate import convert_jigsaw, create_density
+    from gmpas_tools.generate import convert_jigsaw, create_density
 
     hfun = Hfun.load(write_hfun_py(tmp_path / "hfun.py"))
     _, _, xyz = convert_jigsaw(msh, tmp_path, quiet=True)
@@ -399,7 +399,7 @@ def test_density_recovers_the_distance_function(msh, tmp_path):
 
 
 def test_save_code_is_the_hfun_that_produced_it(msh, tmp_path):
-    from gmpas.prep.generate import save_code
+    from gmpas_tools.generate import save_code
 
     src = write_hfun_py(tmp_path / "hfun.py")
     hfun = Hfun.load(src)
@@ -409,7 +409,7 @@ def test_save_code_is_the_hfun_that_produced_it(msh, tmp_path):
 def test_the_mkgrid_argument_is_in_metres(tmp_path):
     """hfun.py is in km throughout and mkgrid wants metres -- the one unit
     seam in the workflow, and a factor of a thousand to get wrong by hand."""
-    from gmpas.prep.generate import Generated, next_steps
+    from gmpas_tools.generate import Generated, next_steps
 
     result = Generated(tmp_path / "MESH.msh", 10, 16, 1.0, False,
                        out_dir=tmp_path, hfun_min_km=12.0)
@@ -449,7 +449,7 @@ def test_a_missing_jigsawdir_names_the_variable(tmp_path, monkeypatch):
 
 
 def test_a_missing_mkgridfile_names_the_variable(monkeypatch):
-    from gmpas.prep.generate import find_mkgrid
+    from gmpas_tools.generate import find_mkgrid
 
     monkeypatch.delenv("MKGRIDFILE", raising=False)
     with pytest.raises(GenerateError) as exc:
@@ -465,7 +465,7 @@ def test_a_missing_mkgridfile_names_the_variable(monkeypatch):
 def test_neither_tool_falls_back_to_path(tmp_path, monkeypatch):
     """PATH is deliberately not consulted: silently picking up some other
     binary called `jigsaw` is worse than a sentence naming the variable."""
-    from gmpas.prep.generate import find_mkgrid
+    from gmpas_tools.generate import find_mkgrid
 
     fake = tmp_path / "bin"
     fake.mkdir()
@@ -500,7 +500,7 @@ def test_both_tools_are_located_before_any_work(tmp_path, monkeypatch):
 
 
 def test_mkgridfile_may_be_the_directory_or_the_binary(tmp_path, monkeypatch):
-    from gmpas.prep.generate import find_mkgrid
+    from gmpas_tools.generate import find_mkgrid
 
     exe = tmp_path / "mkgrid"
     exe.write_text("#!/bin/sh\n")

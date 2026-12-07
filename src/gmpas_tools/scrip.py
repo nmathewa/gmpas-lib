@@ -33,8 +33,8 @@ from pathlib import Path
 import numpy as np
 import xarray as xr
 
-from .mesh import EARTH_RADIUS, MESH_VARS
-from .paths import resolve_path
+from gmpas.mesh import EARTH_RADIUS, MESH_VARS
+from gmpas.paths import resolve_path
 
 #: variables a SCRIP file is built from, beyond the mesh identity ones
 SCRIP_SOURCE_VARS = ("latVertex", "lonVertex", "areaCell")

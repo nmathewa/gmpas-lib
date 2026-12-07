@@ -80,7 +80,7 @@ def test_a_reader_worker_does_not_load_pandas():
 
 
 @pytest.mark.parametrize("module", ["gmpas.mesh", "gmpas.data", "gmpas.accessor",
-                                    "gmpas.viewer", "gmpas.generic", "gmpas.cli"])
+                                    "gmpas.viewer", "gmpas_grid.viewer", "gmpas.cli"])
 def test_any_module_imports_first_in_a_fresh_interpreter(module):
     """The hook that registers `ds.mpas` runs inside whichever module imports
     xarray first. When it imported gmpas.accessor there, gmpas.mesh's own

@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 import xarray as xr
 
-from gmpas.generic import GenericViewer
+from gmpas_grid.viewer import GenericViewer
 
 LAT = np.linspace(-89.5, 89.5, 20)
 LON = np.linspace(0.5, 359.5, 40)

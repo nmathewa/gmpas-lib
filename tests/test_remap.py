@@ -7,8 +7,8 @@ import pytest
 import xarray as xr
 
 from conftest import write_mesh
-from gmpas.config import TargetDomain
-from gmpas.remap import (
+from gmpas_tools.config import TargetDomain
+from gmpas_tools.remap import (
     RemapError,
     Weights,
     _esmf_supports_mpi,
@@ -178,7 +178,7 @@ def test_existing_weights_are_reused(tmp_path):
 
 
 def test_a_missing_esmf_says_how_to_install_it(tmp_path, monkeypatch):
-    import gmpas.remap as remap_mod
+    import gmpas_tools.remap as remap_mod
 
     monkeypatch.setattr(remap_mod.shutil, "which", lambda name: None)
     write_mesh(tmp_path / "m.nc", [(0.0, 0.0), (5.0, 0.0)])
@@ -190,7 +190,7 @@ def test_a_missing_esmf_says_how_to_install_it(tmp_path, monkeypatch):
 
 def test_a_crashing_esmf_is_retried_then_reported(tmp_path, monkeypatch):
     """ESMF 8.9.1 segfaults intermittently, so a one-off retry is warranted."""
-    import gmpas.remap as remap_mod
+    import gmpas_tools.remap as remap_mod
 
     calls = []
 
@@ -313,7 +313,7 @@ def test_a_single_rank_needs_no_launcher():
 
 
 def test_mpirun_is_used_outside_a_slurm_allocation(monkeypatch):
-    import gmpas.remap as remap_mod
+    import gmpas_tools.remap as remap_mod
 
     monkeypatch.setattr(remap_mod, "_esmf_supports_mpi", lambda tool: True)
     monkeypatch.delenv("SLURM_JOB_ID", raising=False)
@@ -325,7 +325,7 @@ def test_mpirun_is_used_outside_a_slurm_allocation(monkeypatch):
 
 def test_mpiexec_is_used_when_mpirun_is_absent(monkeypatch):
     """mpiexec is the HPE Cray name for the same launcher."""
-    import gmpas.remap as remap_mod
+    import gmpas_tools.remap as remap_mod
 
     monkeypatch.setattr(remap_mod, "_esmf_supports_mpi", lambda tool: True)
     monkeypatch.delenv("SLURM_JOB_ID", raising=False)
@@ -337,7 +337,7 @@ def test_mpiexec_is_used_when_mpirun_is_absent(monkeypatch):
 
 
 def test_srun_is_preferred_inside_an_active_slurm_allocation(monkeypatch):
-    import gmpas.remap as remap_mod
+    import gmpas_tools.remap as remap_mod
 
     monkeypatch.setattr(remap_mod, "_esmf_supports_mpi", lambda tool: True)
     monkeypatch.setenv("SLURM_JOB_ID", "12345")
@@ -349,7 +349,7 @@ def test_srun_is_preferred_inside_an_active_slurm_allocation(monkeypatch):
 
 def test_srun_is_not_used_outside_an_allocation_even_if_installed(monkeypatch):
     """A laptop can have Slurm client tools on PATH with no job running."""
-    import gmpas.remap as remap_mod
+    import gmpas_tools.remap as remap_mod
 
     monkeypatch.setattr(remap_mod, "_esmf_supports_mpi", lambda tool: True)
     monkeypatch.delenv("SLURM_JOB_ID", raising=False)
@@ -360,7 +360,7 @@ def test_srun_is_not_used_outside_an_allocation_even_if_installed(monkeypatch):
 
 
 def test_no_launcher_on_path_falls_back_to_a_bare_command(monkeypatch):
-    import gmpas.remap as remap_mod
+    import gmpas_tools.remap as remap_mod
 
     monkeypatch.setattr(remap_mod, "_esmf_supports_mpi", lambda tool: True)
     monkeypatch.delenv("SLURM_JOB_ID", raising=False)
@@ -374,7 +374,7 @@ def test_no_launcher_on_path_falls_back_to_a_bare_command(monkeypatch):
 def test_a_mpiuni_build_declines_the_launcher_with_a_reason(monkeypatch):
     """The gate that matters: don't corrupt output on a build that can't
     coordinate ranks, and don't do it silently either."""
-    import gmpas.remap as remap_mod
+    import gmpas_tools.remap as remap_mod
 
     monkeypatch.setattr(remap_mod, "_esmf_supports_mpi", lambda tool: False)
     monkeypatch.setattr(remap_mod.shutil, "which", lambda name: f"/opt/{name}")
@@ -385,7 +385,7 @@ def test_a_mpiuni_build_declines_the_launcher_with_a_reason(monkeypatch):
 
 
 def test_an_undetectable_build_declines_the_launcher_too(monkeypatch):
-    import gmpas.remap as remap_mod
+    import gmpas_tools.remap as remap_mod
 
     monkeypatch.setattr(remap_mod, "_esmf_supports_mpi", lambda tool: None)
     monkeypatch.setattr(remap_mod.shutil, "which", lambda name: f"/opt/{name}")
@@ -396,7 +396,7 @@ def test_an_undetectable_build_declines_the_launcher_too(monkeypatch):
 
 
 def test_ensure_weights_wraps_the_esmf_call_with_the_launcher(tmp_path, monkeypatch):
-    import gmpas.remap as remap_mod
+    import gmpas_tools.remap as remap_mod
 
     calls = []
 
@@ -431,7 +431,7 @@ def test_ensure_weights_wraps_the_esmf_call_with_the_launcher(tmp_path, monkeypa
 
 
 def test_ensure_weights_declines_the_launcher_on_a_mpiuni_build(tmp_path, monkeypatch):
-    import gmpas.remap as remap_mod
+    import gmpas_tools.remap as remap_mod
 
     calls = []
 
@@ -661,7 +661,7 @@ def test_remap_file_writes_without_a_time_coordinate_when_nothing_is_known(tmp_p
 def test_the_scheduler_allocation_beats_the_machine_size(monkeypatch):
     """os.cpu_count() is the node, not the job. Asking for 4 cores and then
     spawning 256 workers is a good way to be thrown off a shared system."""
-    from gmpas.remap import detect_cores
+    from gmpas_tools.remap import detect_cores
 
     monkeypatch.setenv("SLURM_CPUS_PER_TASK", "8")
     assert detect_cores() == (8, "SLURM_CPUS_PER_TASK")
@@ -669,7 +669,7 @@ def test_the_scheduler_allocation_beats_the_machine_size(monkeypatch):
 
 def test_slurm_per_node_notation_is_parsed(monkeypatch):
     """SLURM writes counts like 4(x2)."""
-    from gmpas.remap import detect_cores
+    from gmpas_tools.remap import detect_cores
 
     monkeypatch.delenv("SLURM_CPUS_PER_TASK", raising=False)
     monkeypatch.setenv("SLURM_CPUS_ON_NODE", "4(x2)")
@@ -677,7 +677,7 @@ def test_slurm_per_node_notation_is_parsed(monkeypatch):
 
 
 def test_other_schedulers_are_recognised(monkeypatch):
-    from gmpas.remap import CORE_VARS, detect_cores
+    from gmpas_tools.remap import CORE_VARS, detect_cores
 
     for var in ("PBS_NCPUS", "LSB_DJOB_NUMPROC", "NSLOTS"):
         for other in CORE_VARS:
@@ -689,7 +689,7 @@ def test_other_schedulers_are_recognised(monkeypatch):
 def test_a_bare_ncpus_is_not_taken_for_the_allocation(monkeypatch):
     """Several sites set NCPUS=1 in a login profile, which ran `gmpas remap`
     on one worker of a many-core job. The affinity mask is the allocation."""
-    from gmpas.remap import CORE_VARS, detect_cores
+    from gmpas_tools.remap import CORE_VARS, detect_cores
 
     for var in CORE_VARS:
         monkeypatch.delenv(var, raising=False)
@@ -700,7 +700,7 @@ def test_a_bare_ncpus_is_not_taken_for_the_allocation(monkeypatch):
 
 def test_nothing_is_hardcoded_when_no_scheduler(monkeypatch):
     """Falls through to what the OS will actually allow."""
-    from gmpas.remap import CORE_VARS, detect_cores
+    from gmpas_tools.remap import CORE_VARS, detect_cores
 
     for var in CORE_VARS:
         monkeypatch.delenv(var, raising=False)
@@ -710,7 +710,7 @@ def test_nothing_is_hardcoded_when_no_scheduler(monkeypatch):
 
 
 def test_a_nonsense_value_is_ignored(monkeypatch):
-    from gmpas.remap import CORE_VARS, detect_cores
+    from gmpas_tools.remap import CORE_VARS, detect_cores
 
     for var in CORE_VARS:
         monkeypatch.delenv(var, raising=False)
@@ -728,7 +728,7 @@ def test_remap_many_builds_the_sparse_matrix_before_any_job_runs(tmp_path, weigh
     moment remapping starts is a synchronized burst of cost and memory that
     looks exactly like the run being stuck. Built once, before Pool forks,
     every worker inherits the same pages instead."""
-    from gmpas.remap import remap_many
+    from gmpas_tools.remap import remap_many
 
     assert weights._matrix is None
     domain = TargetDomain(nlat=1, nlon=2, startlat=-1.0, endlat=1.0,
@@ -743,7 +743,7 @@ def test_remap_many_builds_the_sparse_matrix_before_any_job_runs(tmp_path, weigh
 
 def test_a_failing_file_does_not_stop_the_run(tmp_path, weights):
     """One bad file in two hundred must not lose the other 199."""
-    from gmpas.remap import remap_many
+    from gmpas_tools.remap import remap_many
 
     domain = TargetDomain(nlat=1, nlon=2, startlat=-1.0, endlat=1.0,
                           startlon=0.0, endlon=2.0)
@@ -766,7 +766,7 @@ def test_weights_for_a_different_target_grid_are_named_as_the_cause(tmp_path, we
     surfaced as `cannot reshape array of size 2 into shape (3,3)`, once per
     file, with nothing to act on.
     """
-    from gmpas.remap import remap_file
+    from gmpas_tools.remap import remap_file
 
     src = tmp_path / "diag.nc"
     xr.Dataset({"x": (("nCells",), np.ones(2, dtype="f4"))}).to_netcdf(src)
@@ -791,7 +791,7 @@ def test_a_field_with_an_unhandled_axis_is_skipped_not_fatal(tmp_path, weights):
     remap_file walks Time and one level axis; a third has nowhere to go, and
     reaching the remap with one failed the whole file.
     """
-    from gmpas.remap import remap_file
+    from gmpas_tools.remap import remap_file
 
     src = tmp_path / "diag.nc"
     xr.Dataset({
@@ -815,7 +815,7 @@ def test_a_field_with_an_unhandled_axis_is_skipped_not_fatal(tmp_path, weights):
 
 
 def test_two_level_axes_are_reported_rather_than_guessed_between(tmp_path, weights):
-    from gmpas.remap import remappable
+    from gmpas_tools.remap import remappable
 
     ds = xr.Dataset({
         "both": (("nCells", "nVertLevels", "nSoilLevels"),
@@ -836,7 +836,7 @@ def test_srun_never_asks_for_more_tasks_than_the_job_has(monkeypatch):
     answers in CPUs, and a step asking for 96 tasks can never be created out
     of that allocation -- srun waits for resources it will never be given.
     """
-    import gmpas.remap as remap_mod
+    import gmpas_tools.remap as remap_mod
 
     monkeypatch.setattr(remap_mod, "_esmf_supports_mpi", lambda tool: True)
     monkeypatch.setattr(remap_mod.shutil, "which",
@@ -851,7 +851,7 @@ def test_srun_never_asks_for_more_tasks_than_the_job_has(monkeypatch):
 
 
 def test_a_job_with_enough_tasks_is_left_alone(monkeypatch):
-    import gmpas.remap as remap_mod
+    import gmpas_tools.remap as remap_mod
 
     monkeypatch.setattr(remap_mod, "_esmf_supports_mpi", lambda tool: True)
     monkeypatch.setattr(remap_mod.shutil, "which",
@@ -867,7 +867,7 @@ def test_a_job_with_enough_tasks_is_left_alone(monkeypatch):
 
 def test_being_inside_a_step_is_reported(monkeypatch):
     """`srun` from an interactive `srun --pty` shell nests, and Slurm stalls it."""
-    import gmpas.remap as remap_mod
+    import gmpas_tools.remap as remap_mod
 
     monkeypatch.setattr(remap_mod, "_esmf_supports_mpi", lambda tool: True)
     monkeypatch.setattr(remap_mod.shutil, "which",
@@ -891,7 +891,7 @@ def test_being_inside_a_step_is_reported(monkeypatch):
 
 def test_pbs_still_uses_mpirun_untouched(monkeypatch):
     """Derecho's path: no SLURM_JOB_ID, so none of the above applies."""
-    import gmpas.remap as remap_mod
+    import gmpas_tools.remap as remap_mod
 
     monkeypatch.setattr(remap_mod, "_esmf_supports_mpi", lambda tool: True)
     monkeypatch.setattr(remap_mod.shutil, "which",
@@ -925,7 +925,7 @@ def test_open_mpi_is_launched_with_mpirun_not_srun(tmp_path, monkeypatch):
     other, all writing the same output, aborting over the wreckage. Seen as
     several Open MPI job families each reporting itself rank 0.
     """
-    import gmpas.remap as remap_mod
+    import gmpas_tools.remap as remap_mod
 
     monkeypatch.setattr(remap_mod.shutil, "which",
                         lambda n: {"srun": "/usr/bin/srun",
@@ -941,7 +941,7 @@ def test_open_mpi_is_launched_with_mpirun_not_srun(tmp_path, monkeypatch):
 
 def test_mpich_still_goes_through_srun(tmp_path, monkeypatch):
     """MPICH and friends speak Slurm's PMI2, so srun is right for them."""
-    import gmpas.remap as remap_mod
+    import gmpas_tools.remap as remap_mod
 
     monkeypatch.setattr(remap_mod.shutil, "which",
                         lambda n: {"srun": "/usr/bin/srun",
@@ -956,7 +956,7 @@ def test_mpich_still_goes_through_srun(tmp_path, monkeypatch):
 
 
 def test_the_mpi_flavour_is_read_from_esmf_mk(tmp_path, monkeypatch):
-    import gmpas.remap as remap_mod
+    import gmpas_tools.remap as remap_mod
 
     monkeypatch.delenv("ESMFMKFILE", raising=False)
     assert remap_mod._esmf_comm(_fake_esmf(tmp_path, "openmpi")) == "openmpi"

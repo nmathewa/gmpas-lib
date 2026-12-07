@@ -10,7 +10,8 @@ from __future__ import annotations
 import pytest
 
 import chat_eval as E
-from gmpas import chat, script
+import gmpas_chat as chat
+from gmpas import script
 
 CFG = {"url": "http://nowhere", "model": "stand-in", "timeout": 5.0, "log": "off"}
 

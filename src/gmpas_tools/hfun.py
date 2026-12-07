@@ -30,7 +30,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..paths import resolve_path
+from gmpas.paths import resolve_path
 
 #: MPAS-Atmosphere's assumed Earth radius (km), as the tutorial scripts use it
 R_EARTH_KM = 6371.229

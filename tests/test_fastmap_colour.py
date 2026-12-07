@@ -14,9 +14,9 @@ import pandas as pd
 import pytest
 import xarray as xr
 
-from gmpas.generic import GenericViewer
 from gmpas.palettes import encode
 from gmpas.viewer import PAGE, _handler, _png, bind
+from gmpas_grid.viewer import GenericViewer
 
 
 @pytest.fixture

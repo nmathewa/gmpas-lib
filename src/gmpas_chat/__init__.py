@@ -1,4 +1,7 @@
-"""A view asked for in plain words, written as a script by a local model.
+"""A view asked for in plain words, written as a script by a model.
+
+The gmpas_chat add-on, behind `pip install "gmpas[chat]"`; the core viewer
+reaches it through gmpas._addons and shows no chat panel without it.
 
     "wind speed at the third level over the Maritime Continent, in Mercator"
 
@@ -65,7 +68,7 @@ import re
 import time
 from pathlib import Path
 
-from . import script as _script
+from gmpas import script as _script
 
 #: The longest request taken, in characters.
 MAX_TEXT = 500
@@ -290,14 +293,7 @@ Pick from a field as xarray does, by the file's own axis names (each field
 below says what its level axis is called and lists its values with units):
 {PICKS}Make a field (then draw it with shade):
   spd = hypot(u, v)                also a - b, a * 1000, a / b, diff(a)
-  mpcalc.wind_speed(u, v)          a MetPy calculation, with units: also
-      wind_direction(u, v), dewpoint_from_relative_humidity(t, rh),
-      relative_humidity_from_dewpoint(t, td), potential_temperature(p, t),
-      equivalent_potential_temperature(p, t, td), moist_static_energy(z, t, q),
-      specific_humidity_from_dewpoint(p, td), saturation_vapor_pressure(t),
-      geopotential_to_height(z), heat_index(t, rh). A pressure may be the
-      level axis itself: mpcalc.potential_temperature(plev, t).
-{TIME}Ask where a field is largest or smallest in view. The page answers with the
+{METPY}{TIME}Ask where a field is largest or smallest in view. The page answers with the
 value and the place and leaves the picture alone, so write this line only:
   snow.max()                       also .min(); .isel() picks a step or level
   mark(snow.max())                 the same, and the place is marked on the map
@@ -402,6 +398,25 @@ def _field_line(v: dict) -> str:
     return out
 
 
+_METPY = """\
+  mpcalc.wind_speed(u, v)          a MetPy calculation, with units: also
+      wind_direction(u, v), dewpoint_from_relative_humidity(t, rh),
+      relative_humidity_from_dewpoint(t, td), potential_temperature(p, t),
+      equivalent_potential_temperature(p, t, td), moist_static_energy(z, t, q),
+      specific_humidity_from_dewpoint(p, td), saturation_vapor_pressure(t),
+      geopotential_to_height(z), heat_index(t, rh). A pressure may be the
+      level axis itself: mpcalc.potential_temperature(plev, t).
+"""
+
+
+def _have_metpy() -> bool:
+    """Whether MetPy is installed (gmpas[calc]): the model is told about
+    MetPy calculations only where they can run."""
+    import importlib.util
+
+    return importlib.util.find_spec("metpy") is not None
+
+
 def system_prompt(meta: dict) -> str:
     """What the model is told: the task, the language, and the open file."""
     line = _field_line
@@ -424,7 +439,8 @@ def system_prompt(meta: dict) -> str:
     over_time = _OVER_TIME if meta.get("time_statistics") else \
         "  (No average over time on this file: say so if one is asked for.)\n"
     language = _LANGUAGE.replace("{EXPRESSIONS}", expressions) \
-                        .replace("{TIME}", over_time).replace("{PICKS}", _picks(meta))
+                        .replace("{TIME}", over_time).replace("{PICKS}", _picks(meta)) \
+                        .replace("{METPY}", _METPY if _have_metpy() else "")
     layers = "" if meta.get("layer_schema") else \
         "This file is drawn one field at a time: no layers, no winds.\n"
     return (
@@ -890,7 +906,7 @@ def ask(text: str, meta: dict, current: str = "", cfg: dict | None = None,
 def _ran(current: str, state: dict, meta: dict) -> str:
     """The whole view after `state` is applied to the one on screen, as
     xarray code; empty when it reads no field."""
-    from . import transcript
+    from gmpas import transcript
 
     try:
         view = _script.resolve(_script.parse(current), meta) if current.strip() else {}
@@ -980,7 +996,7 @@ def _ask(text: str, meta: dict, current: str = "", cfg: dict | None = None,
 def _named_places(text: str) -> str:
     """The places a request names, looked up in gmpas's gazetteer and said as
     facts, so the model need not know where they are."""
-    from . import places
+    from gmpas import places
 
     lines = []
     for name, found in places.find(text):

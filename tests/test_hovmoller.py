@@ -12,8 +12,8 @@ import pandas as pd
 import pytest
 import xarray as xr
 
-import gmpas.generic as G
-from gmpas.generic import GenericViewer, _hov_columns
+import gmpas_grid.viewer as G
+from gmpas_grid.viewer import GenericViewer, _hov_columns
 
 LAT = np.arange(30, -30.5, -2.0)            # descending, as ERA5 ships it
 LON = np.arange(0, 360, 5.0)
@@ -379,7 +379,7 @@ def test_bad_parameters_and_exports_over_http(served):
 def test_the_mpas_viewer_has_its_own_hovmoller():
     """The MPAS viewer computes its Hovmöller on the native mesh (gmpas.native,
     tests/test_native.py), not by borrowing this regular-grid one."""
-    from gmpas.generic import GenericViewer
     from gmpas.viewer import Viewer
+    from gmpas_grid.viewer import GenericViewer
 
     assert Viewer.hovmoller_progress is not GenericViewer.hovmoller_progress

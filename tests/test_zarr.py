@@ -47,7 +47,7 @@ def test_a_store_is_one_dataset_and_a_lat_lon_grid(pair):
 
 
 def test_a_store_reads_what_the_same_netcdf_reads(pair):
-    from gmpas.generic import GenericViewer
+    from gmpas_grid.viewer import GenericViewer
 
     store, nc = pair
     z, n = GenericViewer(store), GenericViewer(nc)

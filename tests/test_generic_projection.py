@@ -19,7 +19,7 @@ import pytest
 import xarray as xr
 
 from gmpas import projection as P
-from gmpas.generic import GenericViewer, _nearest_along
+from gmpas_grid.viewer import GenericViewer, _nearest_along
 
 pytest.importorskip("cartopy")
 

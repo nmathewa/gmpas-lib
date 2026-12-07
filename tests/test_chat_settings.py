@@ -16,7 +16,8 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
-from gmpas import chat, viewer
+import gmpas_chat as chat
+from gmpas import viewer
 
 
 @pytest.fixture

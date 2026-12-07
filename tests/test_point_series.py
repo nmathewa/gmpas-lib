@@ -228,7 +228,7 @@ def grid(tmp_path):
     """Three files of two steps each on a regular grid."""
     import pandas as pd
 
-    from gmpas.generic import GenericViewer
+    from gmpas_grid.viewer import GenericViewer
 
     lat, lon = np.linspace(-10, 10, 5), np.linspace(0, 40, 9)
     for k, month in enumerate(("01", "02", "03")):

@@ -22,8 +22,8 @@ import numpy as np
 import pytest
 
 from conftest import write_mesh
-from gmpas.config import TargetDomain
-from gmpas.remap import RemapError, Weights, ensure_weights
+from gmpas_tools.config import TargetDomain
+from gmpas_tools.remap import RemapError, Weights, ensure_weights
 
 pytestmark = pytest.mark.skipif(
     shutil.which("ESMF_RegridWeightGen") is None,

@@ -9,7 +9,7 @@ import xarray as xr
 from conftest import write_grid_mesh
 from gmpas.cli import main
 from gmpas.mesh import EARTH_RADIUS
-from gmpas.prep.region import (
+from gmpas_tools.region import (
     N_BDY_LAYERS,
     _flood_fill,
     _relaxation_zones,
@@ -137,7 +137,7 @@ def test_an_edge_fully_surrounded_by_kept_cells_takes_the_more_interior_zone(tmp
 
 
 def test_neighbour_zone_takes_the_min_when_every_side_is_kept():
-    from gmpas.prep.region import _neighbour_zone
+    from gmpas_tools.region import _neighbour_zone
 
     zone = np.array([0, 3, 5, 2, -1])
     cells_on = np.array([[1, 2, 3, 4]])   # all 4 sides kept: zones 0, 3, 5, 2
@@ -153,7 +153,7 @@ def test_neighbour_zone_takes_the_max_when_a_side_is_missing_or_dropped():
     -of-kept, which is what an earlier version of this function did, would
     wrongly give 0 instead of 5.
     """
-    from gmpas.prep.region import _neighbour_zone
+    from gmpas_tools.region import _neighbour_zone
 
     zone = np.array([0, 3, 5, 2, -1])
     # 1-based cellsOnCell-style row: cell 1 (zone 0), cell 3 (zone 5),
@@ -186,7 +186,7 @@ def test_plot_region_writes_a_png(tmp_path):
     pytest.importorskip("cartopy", reason="needs the `plot` extra")
     import matplotlib
     matplotlib.use("Agg")
-    from gmpas.prep.region import plot_region
+    from gmpas_tools.region import plot_region
 
     path = write_grid_mesh(tmp_path / "m.nc", **GRID)
     out = create_region(path, tmp_path / "region.nc", BOX_LAT, BOX_LON)

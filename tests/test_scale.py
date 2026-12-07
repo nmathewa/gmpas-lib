@@ -8,7 +8,7 @@ import xarray as xr
 
 from conftest import write_mesh
 from gmpas.cli import main
-from gmpas.prep.scale import (
+from gmpas_tools.scale import (
     REGIONAL_WARNING_DEG,
     great_circle_distance,
     lonlat_to_xyz,
@@ -261,7 +261,7 @@ def test_plot_comparison_writes_a_png(tmp_path):
     pytest.importorskip("cartopy", reason="needs the `plot` extra")
     import matplotlib
     matplotlib.use("Agg")
-    from gmpas.prep.scale import plot_comparison
+    from gmpas_tools.scale import plot_comparison
 
     path = write_mesh(tmp_path / "m.nc",
                       [(100.0, 0.0), (110.0, 5.0), (120.0, -5.0)],

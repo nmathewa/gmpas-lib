@@ -14,7 +14,7 @@ import pytest
 import xarray as xr
 
 from gmpas import colour, palettes
-from gmpas.generic import GenericViewer
+from gmpas_grid.viewer import GenericViewer
 
 
 def edges(text, lo=0.0, hi=1.0):

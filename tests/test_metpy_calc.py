@@ -42,7 +42,7 @@ def grid(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def viewer(grid):
-    from gmpas.generic import GenericViewer
+    from gmpas_grid.viewer import GenericViewer
 
     v = GenericViewer([str(grid)])
     yield v

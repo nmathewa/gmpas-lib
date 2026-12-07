@@ -8,7 +8,7 @@ import pytest
 import xarray as xr
 
 from gmpas import layers as L
-from gmpas.generic import GenericViewer
+from gmpas_grid.viewer import GenericViewer
 
 LAT = np.arange(60, 19.5, -2.0)
 LON = np.arange(0, 60, 2.0)

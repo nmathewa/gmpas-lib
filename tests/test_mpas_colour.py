@@ -69,7 +69,7 @@ def test_the_generic_and_mpas_pages_are_offered_the_same_colours(viewer, tmp_pat
     import pandas as pd
     import xarray as xr
 
-    from gmpas.generic import GenericViewer
+    from gmpas_grid.viewer import GenericViewer
 
     lat, lon = np.linspace(0, 10, 5), np.linspace(0, 10, 5)
     xr.Dataset({"t": (("time", "lat", "lon"), np.zeros((1, 5, 5)))},
