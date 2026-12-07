@@ -297,7 +297,7 @@ def test_ollama_is_asked_without_streaming(model_server):
     assert got["state"]["var"] == "t2m"
     path, body, auth = seen[0]
     assert path == "/api/chat" and body["stream"] is False and auth is None
-    assert body["options"] == {"temperature": 0}
+    assert body["options"] == {"temperature": 0, "num_ctx": chat.MIN_CONTEXT}
 
 
 def test_the_key_is_sent_as_a_bearer_token(model_server):
@@ -544,8 +544,6 @@ def test_a_plain_reply_ends_an_agent_run(agent_server, provider):
 @pytest.mark.parametrize("provider", PROVIDERS)
 def test_an_agent_that_runs_out_of_steps_is_asked_the_one_shot_way(
         agent_server, provider, tmp_path):
-    if provider == "ollama":
-        pytest.importorskip("ollama", reason='the one-shot path needs "gmpas[chat]"')
     base, seen, replies = agent_server
     replies += [_reply(provider, "", ("describe_file", {}))] * 2 \
         + [_reply(provider, "var = t2m\n")]
@@ -576,8 +574,6 @@ def test_a_fault_in_a_tool_call_is_an_answer_the_model_reads(agent_server, provi
 
 @pytest.mark.parametrize("provider", PROVIDERS)
 def test_an_applied_script_is_checked_and_the_retry_is_one_shot(agent_server, provider):
-    if provider == "ollama":
-        pytest.importorskip("ollama", reason='the one-shot path needs "gmpas[chat]"')
     base, seen, replies = agent_server
     replies += [_reply(provider, "", ("apply", {"script": "var = sst"})),
                 _reply(provider, "var = t2m\n")]
@@ -606,8 +602,6 @@ def test_an_agent_that_says_it_cannot_is_passed_on(agent_server, provider):
 
 @pytest.mark.parametrize("provider", PROVIDERS)
 def test_agent_off_is_the_one_shot_path(agent_server, provider):
-    if provider == "ollama":
-        pytest.importorskip("ollama", reason='the one-shot path needs "gmpas[chat]"')
     base, seen, replies = agent_server
     replies.append(_reply(provider, "var = t2m\n"))
     cfg = _cfg(provider, base, agent=False)
@@ -860,3 +854,61 @@ def test_state_borders_in_words_are_said_to_be_states():
         assert "is states()" in chat._named_features(text), text
     for text in ("add borders", "country borders", "the united states", "state of the art"):
         assert chat._named_features(text) == "", text
+
+
+def test_ollama_is_given_a_context_that_fits_the_request():
+    """Ollama cuts a prompt longer than its context without an error, and its
+    own default (4,096) is shorter than the MPAS demo's field list."""
+    small = [{"role": "user", "content": "x" * 100}]
+    assert chat._context_for(CFG, small, tools=False) == chat.MIN_CONTEXT
+    long = [{"role": "system", "content": "x" * 60_000}]
+    assert chat._context_for(CFG, long, tools=False) == 32768
+    assert chat._context_for({**CFG, "context": 12000}, long, tools=False) == 12000
+    _, _, body = chat._request(CFG, "ollama", long, tools=False)
+    assert body["options"]["num_ctx"] == 32768
+    _, _, body = chat._request(CFG, "openai", long, tools=False)
+    assert "num_ctx" not in str(body)                      # the server's own
+
+
+def test_a_prompt_that_nearly_fills_the_context_is_said(capsys):
+    chat._check_context({"prompt_eval_count": 7900}, {"options": {"num_ctx": 8192}})
+    err = capsys.readouterr().err
+    assert "7,900 of the model's 8,192-token context" in err and "context = " in err
+    chat._check_context({"prompt_eval_count": 3000}, {"options": {"num_ctx": 8192}})
+    assert capsys.readouterr().err == ""
+
+
+def test_the_context_is_read_from_the_file(tmp_path):
+    path = tmp_path / "chat.conf"
+    path.write_text("url = http://x\nmodel = m\ncontext = 16384\n")
+    assert chat.load_config(path)["context"] == 16384
+    path.write_text("url = http://x\nmodel = m\ncontext = lots\n")
+    with pytest.raises(chat.ChatError, match="context is a number of tokens"):
+        chat.load_config(path)
+
+
+def test_a_reply_that_only_describes_is_nudged_once():
+    """Small models write "I will set the level to 850 hPa..." and stop."""
+    post = _says("I will show the 2 m temperature for you.", "var = t2m\n")
+    got = chat.ask("temperature", META, cfg=CFG, post=post)
+    assert got["state"]["var"] == "t2m"
+    assert "does nothing yet" in post.seen[1][-1]["content"]
+    # nudged once only: a second description is taken as what it says
+    post = _says("I will show it.", "I will really show it.")
+    with pytest.raises(chat.ChatError, match="I will really show it") as err:
+        chat.ask("temperature", META, cfg=CFG, post=post)
+    assert err.value.kind == "said"
+    # a `# ` line is an answer, never nudged; neither is a script
+    assert not chat._only_describes("# no rain in this file")
+    assert not chat._only_describes("Here it is:\nvar = t2m")
+    assert chat._only_describes("Sure, I'll set the level to 850 hPa.")
+
+
+def test_an_agent_that_only_describes_is_nudged_once():
+    rounds = [{"text": "I will check the temperature field first.", "calls": []},
+              {"text": "var = t2m\n", "calls": []}]
+    record: dict = {}
+    reply = chat._agent({**CFG, "agent": True}, [{"role": "system", "content": "s"},
+                                                 {"role": "user", "content": "q"}],
+                        META, record, None, talk=lambda cfg, work: rounds.pop(0))
+    assert reply == "var = t2m\n" and {"turn": 1, "nudge": True} in record["tools"]

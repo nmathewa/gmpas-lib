@@ -73,12 +73,21 @@ from gmpas import script as _script
 #: The longest request taken, in characters.
 MAX_TEXT = 500
 DEFAULT_TIMEOUT = 120.0
-_KEYS = ("provider", "url", "model", "key", "timeout", "log", "think", "agent", "steps")
+_KEYS = ("provider", "url", "model", "key", "timeout", "log", "think", "agent", "steps",
+         "context")
 PROVIDERS = ("ollama", "openai", "anthropic")
 _ANTHROPIC_URL = "https://api.anthropic.com"
 _ANTHROPIC_VERSION = "2023-06-01"
 #: The longest reply asked of a server that needs a limit (Anthropic's).
 MAX_REPLY_TOKENS = 2048
+#: The context an Ollama model is given, in tokens, unless chat.conf says
+#: `context = N`: at least this, more when a request needs it. Ollama's own
+#: default is 4,096 in recent releases, and a prompt longer than the context
+#: is cut without an error -- the MPAS demo's field list alone is ~4,700.
+MIN_CONTEXT = 8192
+MAX_CONTEXT = 131072
+#: A prompt this full of its context is said on the terminal: it may be cut.
+CONTEXT_WARN = 0.9
 #: How many rounds of tool calls an agent run may take.
 DEFAULT_STEPS = 6
 MAX_STEPS = 20
@@ -182,6 +191,14 @@ def load_config(path=None) -> dict | None:
     if named not in _ON + _OFF:
         raise ChatError(f"{path}: agent is on or off")
     out["agent"] = named in _ON
+    if "context" in out:
+        try:
+            out["context"] = int(out["context"])
+        except ValueError:
+            out["context"] = 0
+        if not 1024 <= out["context"] <= MAX_CONTEXT:
+            raise ChatError(f"{path}: context is a number of tokens from 1024 to "
+                            f"{MAX_CONTEXT}")
     if "steps" in out:
         try:
             out["steps"] = int(out["steps"])
@@ -480,13 +497,12 @@ def system_prompt(meta: dict) -> str:
         "- Asked why something was not done, or what you can do, answer in one "
         "line starting `# `. Small talk gets one friendly `# ` line that says "
         "what can be asked about the map.\n"
-        "- A field is what its label says and nothing else. If the file holds "
-        "no wind, do not draw ocean transport or anything else in its place: "
-        "say what the file does hold.\n"
-        "- If the file does not hold what is asked for, or the request is not "
-        "about the map, reply with one line starting `# ` that says why. If only "
-        "part can be met, write that part and add a `# ` line saying what was "
-        "left out.\n\n"
+        "- A field is what its label says and nothing else: never draw one field "
+        "in place of another.\n"
+        "- Reply with script lines for every part of the request the file can "
+        "show, and one line starting `# ` for each part it cannot show -- a "
+        "field the file does not hold, something not possible yet, a question "
+        "not about the map. A reply with no script line is that one `# ` line.\n\n"
         f"{language}\n"
         "The view now is given as a script: `key = value` lines for one field, "
         "draw calls for a figure of layers. To change a figure of layers, write "
@@ -530,11 +546,41 @@ def _send(cfg: dict, messages: list[dict], tools: bool = False) -> dict:
         if tools and exc.status == 400 and "tool" in str(exc).lower():
             raise ChatError(str(exc), "no_tools") from None
         raise
+    _check_context(got, body)
     try:
         return _answer(provider, got)
     except (KeyError, IndexError, TypeError, AttributeError):
         raise ChatError("the model server's answer had no message in it",
                         "server") from None
+
+
+def _context_for(cfg: dict, messages: list[dict], tools: bool) -> int:
+    """The context to ask Ollama for: chat.conf's `context`, or enough for
+    this request -- its characters over three, a rough count of tokens that
+    errs high, plus room for the reply -- rounded up to a power of two."""
+    if cfg.get("context"):
+        return int(cfg["context"])
+    chars = sum(len(str(m.get("content") or "")) for m in messages)
+    if tools:
+        chars += len(json.dumps(TOOLS))
+    need = chars // 3 + MAX_REPLY_TOKENS
+    size = MIN_CONTEXT
+    while size < need and size < MAX_CONTEXT:
+        size *= 2
+    return size
+
+
+def _check_context(got: dict, body: dict) -> None:
+    """Say on the terminal when Ollama's prompt filled nearly all of the
+    context it was given: what did not fit was dropped, without an error."""
+    import sys
+
+    used = got.get("prompt_eval_count") if isinstance(got, dict) else None
+    size = ((body.get("options") or {}).get("num_ctx")) if isinstance(body, dict) else None
+    if isinstance(used, int) and size and used >= CONTEXT_WARN * size:
+        print(f"gmpas: the chat prompt used {used:,} of the model's {size:,}-token "
+              f"context, so part of it may have been cut; set a larger "
+              f"`context = ` in {config_path()}", file=sys.stderr)
 
 
 def _request(cfg: dict, provider: str, messages: list[dict],
@@ -556,7 +602,8 @@ def _request(cfg: dict, provider: str, messages: list[dict],
         headers = {"Authorization": f"Bearer {key}"} if key else {}
         url = cfg["url"] + "/chat/completions"
     else:
-        options, extra = {"temperature": 0}, {}
+        options = {"temperature": 0, "num_ctx": _context_for(cfg, messages, tools)}
+        extra = {}
         think = cfg.get("think", "").lower()
         if think in _OFF:
             extra["think"] = False
@@ -831,12 +878,21 @@ def _agent(cfg: dict, messages: list[dict], meta: dict, record: dict, shown,
     work = [dict(m) for m in messages]
     work[0]["content"] += _AGENT_PROMPT
     log = record["tools"] = []
+    nudged = False
     for turn in range(1, cfg.get("steps", DEFAULT_STEPS) + 1):
         got = talk(cfg, work)
         if not got["calls"] and not got["text"].strip():
             # a reasoning model that thought and said nothing -- gpt-oss does
             # this now and then: ask again, which spends one of the steps
             log.append({"turn": turn, "empty": True})
+            continue
+        if not got["calls"] and not nudged and _only_describes(got["text"]):
+            # "I will set the level to 850 hPa..." and nothing done: small
+            # models stop there. One nudge, then the reply is taken as it is
+            nudged = True
+            log.append({"turn": turn, "nudge": True})
+            work += [{"role": "assistant", "content": got["text"]},
+                     {"role": "user", "content": _NUDGE_AGENT}]
             continue
         if not got["calls"]:
             return got["text"]
@@ -865,6 +921,25 @@ def _agent(cfg: dict, messages: list[dict], meta: dict, record: dict, shown,
             work.append({"role": "tool", "id": call["id"], "name": call["name"],
                          "content": result})
     return None
+
+#: What a model that only described what it would do is told, once.
+_NUDGE_AGENT = ("That describes what you will do, but does nothing yet. Write the "
+                "script now: call check_script with it, then apply. Or reply with "
+                "one line starting `# ` that says why there is no script.")
+_NUDGE = ("That describes what you will do, but does nothing yet. Reply with the "
+          "script lines now, or with one line starting `# ` that says why there "
+          "is no script.")
+
+
+def _only_describes(reply: str) -> bool:
+    """Whether a reply is prose about what the model will do: words, but no
+    script line and no `# ` line saying it cannot."""
+    text = reply.strip()
+    if not text or text.startswith(("#", "!")):
+        return False
+    return not [line for line in script_of(text).splitlines()
+                if line and line[0] not in "#!"]
+
 
 def script_of(reply: str) -> str:
     """The script in a model's reply: what is inside a code fence if it used
@@ -1128,12 +1203,23 @@ def _noted(written: str, state: dict) -> str:
 
 def _rounds(cfg, messages, meta, post, record, shown=None) -> dict:
     problem = ""
-    for _ in range(2):
+    nudged = False
+    attempt = 0
+    while attempt < 2:
+        attempt += 1
         reply = post(cfg, messages)
         turn = {"reply": reply}
         record["rounds"].append(turn)
         written = script_of(reply)
         settings = [line for line in written.splitlines() if line[0] not in "#!"]
+        if not settings and not nudged and _only_describes(reply):
+            # prose about what it will do, and nothing done: one nudge, which
+            # does not use up the retry a refused script gets
+            nudged = turn["nudged"] = True
+            attempt -= 1
+            messages += [{"role": "assistant", "content": reply},
+                         {"role": "user", "content": _NUDGE}]
+            continue
         if not settings:
             said = written.strip().lstrip("#! ").strip() or reply.strip()[:200]
             if not said:             # nothing at all: a fault, not an answer

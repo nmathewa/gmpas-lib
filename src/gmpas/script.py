@@ -278,7 +278,8 @@ def _parse_lines(lines: list[str]) -> dict:
             raise ScriptError(f"line {n}: unknown key {key!r}; one of "
                               f"{', '.join(keys())}")
         if key in where:
-            raise ScriptError(f"line {n}: {key} is already set on line {where[key]}")
+            raise ScriptError(f"line {n}: {key} is already set on line {where[key]}; "
+                              f"set it once, on one line")
         where[key] = n
         if key in _colour.OPTIONS:
             colour[key] = value or None
@@ -487,7 +488,7 @@ class _Fields:
                 if kw.arg in ("lat", "lon") and how == "sel":
                     # a place, as xarray picks one: .sel(lat=-2, lon=147.4)
                     if "point" in picked or kw.arg in at:
-                        _fail(node, f"{kw.arg} is picked twice")
+                        _fail(node, f"{kw.arg} is picked twice; pick it once")
                     at[kw.arg] = _number_of(kw.value)
                     if at[kw.arg] is None:
                         _fail(node, f".sel({kw.arg}=) takes a number")
@@ -497,7 +498,8 @@ class _Fields:
                                 f"{', and .sel() lat and lon' if how == 'sel' else ''}"
                                 f", not {kw.arg}")
                 if kw.arg in picked:
-                    _fail(node, f"{kw.arg} is picked twice")
+                    _fail(node, f"{kw.arg} is picked twice; pick it once, in one "
+                                f".sel() or .isel()")
                 picked[kw.arg] = self._pick(how, kw)
             if at:
                 if len(at) != 2:
@@ -543,7 +545,7 @@ class _Fields:
                 level = [kw for kw in inner.keywords if kw.arg == "level"]
                 if level:
                     if "level" in picked:
-                        _fail(node, "level is picked twice")
+                        _fail(node, "level is picked twice; pick it once")
                     picked["level"] = self._pick(inner.func.attr, level[0])
                     inner.keywords = [kw for kw in inner.keywords if kw.arg != "level"]
                     if not inner.keywords:              # .sel(level=850) alone: gone
@@ -712,7 +714,7 @@ def _stack(draws: list, fields: _Fields) -> tuple[dict, dict]:
                 times[picked["time"]] = call
             levels.append(picked.get("level"))
         if any(lev != levels[0] for lev in levels):
-            _fail(call, "u and v are drawn at one level")
+            _fail(call, "u and v are drawn at one level; pick the same level in both")
         if levels[0] is not None:
             layer["level"] = levels[0]
         for kw in call.keywords:
@@ -822,7 +824,8 @@ def _ask(out: dict, call, ask: dict) -> None:
     if had is not None:
         if {k: v for k, v in had.items() if k != "mark"} != \
                 {k: v for k, v in ask.items() if k != "mark"}:
-            _fail(call, "one question to a script")
+            _fail(call, "one question to a script: ask where one field is largest "
+                        "or smallest, then ask the next in another request")
         ask = {**ask, "mark": True} if had.get("mark") or ask.get("mark") else ask
     out["ask"] = ask
 
@@ -871,7 +874,9 @@ def _parse_python(text: str, shown: str | None = None) -> dict:
                 return
             else:
                 raise ScriptError(f"line {line}: {key} is already set on line "
-                                  f"{where[key]}")
+                                  f"{where[key]}; set it once: pick it in the "
+                                  f".sel()/.isel() of the field, or on its own "
+                                  f"line, not both")
         elif clear:
             cleared.add(key)
         if not call:
@@ -1223,9 +1228,11 @@ def _step(t, meta: dict) -> int:
             raise ScriptError(f"time: {t!r} is {len(found)} steps, {labels[found[0]]} "
                               f"to {labels[found[-1]]}; reduce them with "
                               f".mean(\"time\") or name one")
-        raise ScriptError(f"time: no step is labelled {t!r}")
+        span = f"; the steps run from {labels[0]} to {labels[-1]}" if labels else ""
+        raise ScriptError(f"time: no step is labelled {t!r}{span}")
     if not -steps <= t < steps:
-        raise ScriptError(f"time: step {t} is outside this run's {steps} step(s)")
+        raise ScriptError(f"time: step {t} is outside this run's {steps} step(s); "
+                          f"steps are numbered 0 to {steps - 1}, and -1 is the last")
     return t % steps
 
 
