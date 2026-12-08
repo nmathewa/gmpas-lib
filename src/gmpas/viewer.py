@@ -2582,9 +2582,6 @@ button.on{background:var(--accent);color:var(--on-accent);border-color:var(--acc
   <div class="sec" id="coloursec" style="display:none"><label>colour options</label>
     <div id="colourForm"></div>
     <div class="row" style="margin-top:6px"><button id="colourReset">reset</button></div>
-    <div class="hint" id="colourhint">also used by figures and animations. Levels,
-      Ferret style: 20 &middot; (,,2.5) &middot; (-25,0,5)(0,25,1) &middot;
-      (-inf)(0,30,2)(inf)</div>
   </div>
 
   <div class="sec" id="rangesec"><label>colour range</label>
@@ -2594,7 +2591,6 @@ button.on{background:var(--accent);color:var(--on-accent);border-color:var(--acc
     <div class="row" style="margin-top:6px">
       <button id="reset">auto</button><button id="lockrange">lock to view</button>
     </div>
-    <div class="hint" id="rangehint"></div>
   </div>
 
   <div class="sec" id="extentsec"><label>extent</label>
@@ -2978,7 +2974,9 @@ async function scriptSet(s, first){
     scriptSay(ANSWER);
     return true;
   }
-  scriptSay("applied");
+  // what was read other than as written -- the nearest level to one the file
+  // lacks -- is said, not hidden behind "applied"
+  scriptSay(s.notes && s.notes.length ? "applied: "+s.notes.join("; ") : "applied");
   return true;
 }
 $("#scriptApply").onclick = ()=>scriptRun($("#scriptBox").value);
@@ -4227,9 +4225,6 @@ function panel(){
   $("#elat0").placeholder=b[2].toFixed(2); $("#elat1").placeholder=b[3].toFixed(2);
   $("#exthint").textContent=`${b[0].toFixed(2)}, ${b[1].toFixed(2)}, `+
                             `${b[2].toFixed(2)}, ${b[3].toFixed(2)}`;
-  $("#rangehint").textContent = lastRange
-    ? ($("#vmin").value||$("#vmax").value ? "manual" : `auto ${lastRange[0].toPrecision(4)} .. ${lastRange[1].toPrecision(4)}`)
-    : "";
   $("#fpslab").textContent=$("#fps").value;
   const q=+$("#quality").value;
   $("#qlab").textContent = q<=2?"fast" : q<=5?"balanced" : "small";

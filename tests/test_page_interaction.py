@@ -601,3 +601,42 @@ def test_with_no_model_named_a_plain_request_is_read_by_gmpas(page):
         "() => [...document.querySelectorAll('#chatlog .ran')]"
         ".some(e => e.textContent.includes('no model was asked'))", timeout=15000)
     assert 'view(region="japan")' in page.input_value("#scriptBox")
+
+
+def test_a_level_the_file_lacks_is_said_when_the_nearest_is_drawn(tmp_path, page):
+    """The script box draws the nearest level to one the file lacks, and says
+    so; "applied" alone once hid that it was another level."""
+    from gmpas.viewer import PAGE, _handler, bind
+    from gmpas_grid.viewer import GenericViewer
+
+    lat, lon = np.arange(30.0, -30.1, -10.0), np.arange(0.0, 360.0, 30.0)
+    ta = np.ones((1, 3, lat.size, lon.size), "f4") \
+        * np.array([290, 270, 230])[None, :, None, None]
+    xr.Dataset({"ta": (("time", "plev", "lat", "lon"), ta, {"units": "K"})},
+               coords={"time": [0], "plev": ("plev", [100000.0, 85000.0, 50000.0],
+                                             {"units": "Pa"}),
+                       "lat": lat, "lon": lon}).to_netcdf(tmp_path / "ta.nc")
+    viewer = GenericViewer(tmp_path / "ta.nc", strict=True)
+    srv = bind(_handler(viewer, PAGE), 0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    pg = page.context.browser.new_page(viewport={"width": 1100, "height": 800})
+    try:
+        pg.goto(f"http://127.0.0.1:{srv.server_address[1]}/", wait_until="networkidle")
+        pg.wait_for_function("() => M && !M.scanning && cur", timeout=30000)
+        pg.evaluate("() => { document.querySelector('#scriptsec').open = true; }")
+        pg.fill("#scriptBox", "var = ta.sel(plev=60000)")
+        pg.click("#scriptApply")
+        pg.wait_for_function(
+            "() => /^applied/.test(document.querySelector('#scripthint').textContent)",
+            timeout=15000)
+        hint = pg.inner_text("#scripthint")
+        assert "nearest" in hint and "50000" in hint, hint
+        pg.fill("#scriptBox", "var = ta.sel(plev=85000)")
+        pg.click("#scriptApply")
+        pg.wait_for_function(
+            "() => document.querySelector('#scripthint').textContent === 'applied'",
+            timeout=15000)
+    finally:
+        pg.close()
+        srv.shutdown()
+        viewer.close()
