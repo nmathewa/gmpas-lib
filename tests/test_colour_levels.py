@@ -9,12 +9,9 @@ page can be on the network.
 from __future__ import annotations
 
 import numpy as np
-import pandas as pd
 import pytest
-import xarray as xr
 
 from gmpas import colour, palettes
-from gmpas.generic import GenericViewer
 
 
 def edges(text, lo=0.0, hi=1.0):
@@ -106,43 +103,3 @@ def test_bands_is_hidden_from_the_page_but_still_works():
     assert colour.clean({"bands": 6}) == {"bands": 6}
 
 
-@pytest.fixture
-def gv(tmp_path):
-    lat, lon = np.linspace(-10, 10, 21), np.linspace(0, 20, 21)
-    la, lo = np.meshgrid(lat, lon, indexing="ij")
-    v = (-20 + 40 * (lo - lo.min()) / np.ptp(lo))[None].astype("f4")
-    xr.Dataset({"sst": (("time", "lat", "lon"), v)},
-               coords={"time": pd.date_range("2024-01-01", periods=1),
-                       "lat": lat, "lon": lon}).to_netcdf(tmp_path / "s.nc")
-    return GenericViewer(tmp_path / "s.nc", strict=True)
-
-
-def test_uneven_levels_reach_the_frame_and_its_key(gv):
-    meta = {}
-    png, lo, hi = gv.frame("sst", 0, 0, gv.home, "viridis", None, None,
-                           colour={"levels": "(-inf)(-10,0,5)(0,10,1)(inf)"}, meta=meta)[:3]
-    bar = meta["colorbar"]
-    assert bar["edges"] == [-10.0, -5.0, *map(float, range(0, 11))]
-    assert (lo, hi) == (-10.0, 10.0)
-    assert bar["extend"] == "both" and bar["under"] and bar["over"]
-    assert len(bar["stops"]) == 12
-
-
-def test_an_uneven_step_is_coloured_by_its_band(gv):
-    img = np.array([[-7.0, -1.0, 0.5, 9.5, 15.0, -15.0]])
-    from gmpas.palettes import encode
-    idx, _, _ = encode.indices(img, {"levels": "(-10,0,5)(0,10,1)"}, -10.0, 10.0)
-    assert idx[0].tolist() == [0, 1, 2, 11, encode.OVER, encode.UNDER]
-
-
-def test_no_levels_draws_what_it_always_drew(gv):
-    plain = gv.frame("sst", 0, 0, gv.home, "viridis", None, None)
-    again = gv.frame("sst", 0, 0, gv.home, "viridis", None, None, colour={})
-    assert plain[0] == again[0]
-
-
-@pytest.mark.parametrize("kind", ["contourf", "map"])
-def test_a_figure_with_levels_draws(gv, kind):
-    png = gv.plot("sst", 0, 0, kind, gv.home, 400, 300,
-                  colour={"levels": "(-inf)(-10,0,5)(0,10,1)(inf)"})
-    assert png[:4] == b"\x89PNG"

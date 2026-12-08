@@ -24,10 +24,10 @@ ROOT = Path(__file__).resolve().parent.parent
 SDIST_BUDGET = 1_500_000
 
 
-def _build(kind: str, out: Path) -> Path:
+def _build(kind: str, out: Path, project: Path = ROOT) -> Path:
     try:
         subprocess.run([sys.executable, "-m", "build", f"--{kind}", "-o", str(out),
-                        str(ROOT)], check=True, capture_output=True, timeout=600)
+                        str(project)], check=True, capture_output=True, timeout=600)
     except FileNotFoundError:                       # pragma: no cover
         pytest.skip("no python -m build")
     except subprocess.CalledProcessError as exc:    # pragma: no cover
@@ -54,7 +54,9 @@ def test_the_sdist_leaves_the_demo_data_behind(tmp_path):
     # the scripts stay, so the demo is still readable from a release tarball
     assert "docs/demo/bake.py" in names and "docs/demo/shim.js" in names
     # and the things that must never go missing
-    assert sum(1 for n in names if n.startswith("src/gmpas/")) > 40
+    assert sum(1 for n in names if n.startswith("src/gmpas/")) > 30
+    # the add-ons are their own distributions
+    assert not [n for n in names if n.startswith("packages/")]
     assert sum(1 for n in names if n.startswith("tests/")) > 20
 
 
@@ -71,3 +73,12 @@ def test_the_wheel_carries_its_data_files(tmp_path):
     assert "gmpas/py.typed" in names
     # the demo has no business in the wheel at all
     assert not [n for n in names if "demo" in n]
+
+
+@pytest.mark.slow
+def test_the_core_wheel_is_the_viewer_alone(tmp_path):
+    """`pip install gmpas` is the MPAS viewer: no add-on rides along."""
+    with zipfile.ZipFile(_build("wheel", tmp_path)) as zf:
+        tops = {n.split("/", 1)[0] for n in zf.namelist()}
+    assert "gmpas" in tops
+    assert not tops & {"gmpas_grid", "gmpas_chat", "gmpas_tools"}

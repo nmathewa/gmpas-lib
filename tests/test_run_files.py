@@ -5,7 +5,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from gmpas.generic import _overlap_note
 from gmpas.series import _data_files
 
 
@@ -30,11 +29,3 @@ def test_files_without_times_in_their_names_are_all_kept():
         ["era5_t.nc", "era5_u.nc", "grid.nc"]
 
 
-def test_files_that_repeat_each_others_times_are_named():
-    a, b, c = Path("t.nc"), Path("u.nc"), Path("later.nc")
-    days = ["2012-02-01 00:00", "2012-02-02 00:00"]
-    note = _overlap_note([a, b], {a: days, b: days})
-    assert "the same times in t.nc, u.nc" in note
-    note = _overlap_note([a, c], {a: days, c: ["2012-02-01 12:00", "2012-02-03 00:00"]})
-    assert "later.nc starts at 2012-02-01 12:00, before t.nc ends" in note
-    assert _overlap_note([a, c], {a: days, c: ["2012-02-03 00:00"]}) == ""

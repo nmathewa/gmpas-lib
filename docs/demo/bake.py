@@ -197,20 +197,17 @@ LINKS = (LINKS_AFTER + '\n  <div class="sec hint" id="demolinks" style="margin-t
          f' &middot; <a href="{SOURCE_URL}" {_LINK}>source</a>'
          f' &middot; <a href="{PYPI_URL}" {_LINK}>PyPI</a></div>')
 
-#: The page's tab title, and the chat model's API key field: the demo has no
-#: chat server, so a key field there is only a browser warning about a
-#: password input (the local viewer keeps it).
+#: The page's tab title. The chat panel is the chat add-on's, spliced in by a
+#: live viewer only, so the baked page has none.
 PAGE_EDITS = (
     ("<title>gmpas view</title>", "<title>gmpas demo</title>"),
-    ('      <label for="cfgKey">API key</label>\n'
-     '      <input id="cfgKey" type="password" autocomplete="off" placeholder="none">\n', ""),
     (LINKS_AFTER, LINKS),
 )
 
 
 def patch_page(page: str) -> str:
-    """The viewer's own page, with the shim loaded, coastlines hooked, links
-    back to the project and no API key field."""
+    """The viewer's own page, with the shim loaded, coastlines hooked and
+    links back to the project."""
     for old, new in ((OVERLAY_SRC, OVERLAY_HOOK), *PAGE_EDITS):
         if page.count(old) != 1:
             raise SystemExit(

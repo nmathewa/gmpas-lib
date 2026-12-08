@@ -45,24 +45,20 @@ dependencies = [
     "cartopy>=0.22",
     "pillow>=9.0",
     "cmocean>=4.0",        # cmo.* palettes (MIT)
-    "metpy>=1.6",          # mpcalc.* in scripts and chat; imported only when used (BSD)
 ]
 
 [project.scripts]
 gmpas = "gmpas.cli:main"
 
 [project.optional-dependencies]
-# Conservative remapping needs ESMF_RegridWeightGen on PATH and optionally
-# ncremap. Both are executables, not Python packages, so pip cannot install
-# them, and neither is brought in by environment.yml either -- load your
-# system's builds instead; see docs/REMAPPING.md.
-# Asking for a view in words needs nothing more: chat talks plain HTTP to the
-# server named in chat.conf (docs/chat.md). The extra is kept, empty, so
-# `pip install "gmpas[chat]"` from older instructions still works.
-chat = []
-# Zarr stores (a `.zarr` directory) in the lat/lon viewer. zarr 3 needs
-# Python 3.11 or newer.
-zarr = ["zarr>=3; python_version >= '3.11'"]
+# gmpas is the MPAS viewer. Its add-ons -- the lat/lon viewer, the chat, the
+# remap and mesh tools -- live on their own branches of this repository and
+# install from git, e.g.
+#   pip install "git+https://github.com/nmathewa/gmpas-lib@grid#subdirectory=packages/gmpas-grid"
+# (likewise @chat and @tools). The settings below that name packages/ are for
+# those branches, and are kept here so the file is the same on all of them.
+#   calc   MetPy, for mpcalc.* calculations in scripts
+calc = ["metpy>=1.6"]
 test = ["pytest>=7.0"]
 dev = ["gmpas[test]", "ruff>=0.4"]
 # The Read the Docs site (.readthedocs.yaml, docs/conf.py).
@@ -86,10 +82,14 @@ packages = ["src/gmpas"]
 # the exclude silently does not apply. Checked by tests/test_packaging.py,
 # because the failure is invisible until someone downloads the sdist.
 # The docs videos are for Read the Docs, and about 5 MB.
-exclude = ["docs/demo/data/**", "docs/demo/site/**", "docs/_static/**"]
+# The add-ons in packages/ (on their branches) are their own distributions.
+exclude = ["docs/demo/data/**", "docs/demo/site/**", "docs/_static/**", "packages/**"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# the shared helpers (conftest.write_mesh, ...) import from anywhere, so an
+# add-on branch's tests under packages/ can use them
+pythonpath = ["tests"]
 markers = [
     # builds a wheel and an sdist, which is about a minute. Run by default
     # because what ships is worth checking; `-m "not slow"` to skip.
@@ -105,7 +105,8 @@ filterwarnings = [
 
 [tool.ruff]
 line-length = 92
-src = ["src", "tests"]
+src = ["src", "tests", "packages/gmpas-grid/src", "packages/gmpas-chat/src",
+       "packages/gmpas-tools/src"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "NPY"]
@@ -114,3 +115,4 @@ select = ["E", "F", "I", "UP", "B", "NPY"]
 # viewer.PAGE is the browser page (HTML, CSS and JavaScript) as one string;
 # its lines are not Python and are not wrapped to Python's width
 "src/gmpas/viewer.py" = ["E501"]
+"packages/gmpas-chat/src/gmpas_chat/page.py" = ["E501"]

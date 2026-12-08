@@ -11,30 +11,13 @@ from __future__ import annotations
 import json
 
 import numpy as np
-import pandas as pd
 import pytest
-import xarray as xr
 
 from gmpas import colour as _colour
 from gmpas import layers as L
-from gmpas.generic import GenericViewer
 from gmpas.viewer import Viewer
 
 EXTENT = (-40, 60, 20, 70)
-
-
-@pytest.fixture
-def anomaly(tmp_path):
-    """A field from -2 to +6: its own range is lopsided about 0."""
-    lat, lon = np.linspace(30, 60, 16), np.linspace(-20, 40, 31)
-    _, lo = np.meshgrid(lat, lon, indexing="ij")
-    v = np.stack([-2 + 8 * (lo + 20) / 60, -2 + 8 * (lo + 20) / 60])
-    xr.Dataset({"a": (("time", "lat", "lon"), v, {"units": "K"})},
-               coords={"time": pd.date_range("2024", periods=2), "lat": lat, "lon": lon}
-               ).to_netcdf(tmp_path / "a.nc")
-    gv = GenericViewer(tmp_path / "a.nc")
-    yield gv
-    gv.close()
 
 
 @pytest.fixture
@@ -50,50 +33,12 @@ def mpas(tmp_path):
     v.series.close()
 
 
-def test_center_is_offered_with_the_other_colour_options(anomaly, mpas):
-    assert "center" in anomaly.describe()["colour_options"]
-    assert "center" in mpas.describe()["colour_options"]
-
-
-@pytest.mark.parametrize("colour", [None, {}, {"reverse": False}])
-def test_without_center_the_frame_is_unchanged_byte_for_byte(anomaly, colour):
-    """An unset center must not move a byte: same frame, same range."""
-    with_null = None if colour is None else {**colour, "center": None}
-    a = anomaly.frame("a", 0, 0, EXTENT, "viridis", None, None, 100, 50,
-                      colour=json.dumps(colour) if colour is not None else None)
-    b = anomaly.frame("a", 0, 0, EXTENT, "viridis", None, None, 100, 50,
-                      colour=json.dumps(with_null) if with_null is not None else None)
-    assert a == b
-
-
-def test_center_makes_the_generic_range_symmetric_and_says_so(anomaly):
-    plain = anomaly.frame("a", 0, 0, EXTENT, "RdBu_r", None, None, 100, 50,
-                          colour=json.dumps({"reverse": False}))
-    meta = {}
-    _, lo, hi = anomaly.frame("a", 0, 0, EXTENT, "RdBu_r", None, None, 100, 50,
-                              colour=json.dumps({"center": 0}), meta=meta)
-    assert lo == pytest.approx(-hi) and hi == pytest.approx(max(-plain[1], plain[2]))
-    bar = meta["colorbar"]
-    assert bar["lo"] == pytest.approx(lo) and bar["hi"] == pytest.approx(hi)
-
-
 def test_center_makes_the_mpas_range_symmetric(mpas):
     field = mpas.values("areaCell", 0, 0)
     mid = float(np.median(field))
     _, lo, hi = mpas.frame("areaCell", 0, 0, (-30, 40, -20, 30), "RdBu_r", None, None,
                            80, 60, colour=json.dumps({"center": mid}))
     assert lo + hi == pytest.approx(2 * mid)
-
-
-def test_a_range_typed_at_both_ends_is_left_alone(anomaly):
-    _, lo, hi = anomaly.frame("a", 0, 0, EXTENT, "viridis", -1.0, 5.0, 100, 50,
-                              colour=json.dumps({"center": 0}))
-    assert (lo, hi) == (-1.0, 5.0)
-
-
-def test_center_cannot_be_combined_with_a_log_scale(anomaly):
-    with pytest.raises(ValueError, match="center and norm=log"):
-        _colour.clean(json.dumps({"center": 0, "norm": "log"}))
 
 
 def test_the_centring_rule_is_the_layers_rule():

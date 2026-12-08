@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from gmpas import chat, places, script
+from gmpas import places, script
 
 
 def test_a_country_is_its_main_land_and_its_parts_are_places_too():
@@ -74,10 +74,3 @@ def test_a_box_in_numbers_is_moved_too():
         [260.0, 280.0, 20.0, 30.0]
 
 
-def test_the_model_is_told_where_the_places_named_are():
-    said = chat._named_places("PBL height over New Britain")
-    assert '"new britain" is New Britain (island group): view(region="new britain")' \
-        in said
-    told = chat._named_places("temperature over Georgia")
-    assert "Georgia (country)" in told and "Georgia (US state)" in told and "ask" in told
-    assert chat._named_places("plot snow") == ""

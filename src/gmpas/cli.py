@@ -86,7 +86,7 @@ def _shown(paths) -> str:
 
 def _generic_info(args) -> int:
     """A short summary of a regular lat/lon file (or run): grid, steps, fields."""
-    from .generic import GenericViewer
+    from gmpas_grid import GenericViewer
 
     gv = GenericViewer(args.path)
     try:
@@ -290,7 +290,7 @@ def _plot_series(args) -> int:
 def _generic_plot(args) -> int:
     """`gmpas plot` on a regular lat/lon file: the same figure the viewer's
     export draws (`GenericViewer.figure`), one step."""
-    from .generic import GenericViewer
+    from gmpas_grid import GenericViewer
 
     unsupported = [flag for flag, on in (
         ("--all-steps", args.all_steps), ("--sel", args.sel),
@@ -376,7 +376,7 @@ def _plot_single(args) -> int:
 
 
 def _scrip(args) -> int:
-    from .scrip import coverage_of, write_scrip
+    from gmpas_tools.scrip import coverage_of, write_scrip
 
     out, wrapped = write_scrip(args.path[0], args.out)
     frac = coverage_of(out)
@@ -395,7 +395,7 @@ def _scrip(args) -> int:
 
 def _target(args) -> int:
     """Report the discovered configuration, and write the destination grid."""
-    from .config import CONFIG_NAMES, discover
+    from gmpas_tools.config import CONFIG_NAMES, discover
 
     cfg = discover(args.dir, warn=False)
     where = cfg.directory
@@ -476,8 +476,9 @@ def _resolve_mesh(args, cfg, series):
 
 def _remap(args) -> int:
     """Read the config, build weights once, convert every file."""
-    from .config import CONFIG_NAMES, discover
-    from .remap import Weights, detect_cores, ensure_weights, remap_many
+    from gmpas_tools.config import CONFIG_NAMES, discover
+    from gmpas_tools.remap import Weights, detect_cores, ensure_weights, remap_many
+
     from .series import Series
 
     print(banner())
@@ -692,8 +693,9 @@ def _generic_view(args) -> int:
     and a `Source.handler` is any BaseHTTPRequestHandler subclass, which
     `viewer._handler(generic_viewer, PAGE)` already is.
     """
+    from gmpas_grid import GenericViewer
+
     from .dashboard import Source, serve
-    from .generic import GenericViewer
     from .viewer import PAGE, _handler
 
     gv = GenericViewer(args.path, background_scan=True)
@@ -726,7 +728,7 @@ def _prep_view(args) -> int:
 
 
 def _prep_hfun(args) -> int:
-    from .prep.hfunview import HfunViewer, report
+    from gmpas_tools.hfunview import HfunViewer, report
 
     # --check is the whole point on a login node or in a script: the numbers
     # without a server, so a bad transition is caught before JIGSAW runs
@@ -740,7 +742,7 @@ def _prep_hfun(args) -> int:
 
 
 def _prep_generate(args) -> int:
-    from .prep.generate import generate, next_steps
+    from gmpas_tools.generate import generate, next_steps
 
     print(banner())
     print(f"generating a mesh from {args.hfun_file}")
@@ -753,7 +755,7 @@ def _prep_generate(args) -> int:
 
 
 def _prep_scale(args) -> int:
-    from .prep.scale import REGIONAL_WARNING_DEG, max_angular_distance_deg, scale_mesh
+    from gmpas_tools.scale import REGIONAL_WARNING_DEG, max_angular_distance_deg, scale_mesh
 
     extent = max_angular_distance_deg(args.mesh_file, args.tan_lat, args.tan_lon)
     if extent > REGIONAL_WARNING_DEG:
@@ -773,7 +775,7 @@ def _prep_scale(args) -> int:
          f"{args.tan_lat:g}N, {args.tan_lon:g}E)")
 
     if not args.no_plot:
-        from .prep.scale import plot_comparison
+        from gmpas_tools.scale import plot_comparison
 
         plot_out = args.plot_out or f"{out.with_suffix('')}.compare.png"
         try:
@@ -787,7 +789,7 @@ def _prep_scale(args) -> int:
 
 
 def _prep_relocate(args) -> int:
-    from .prep.relocate import relocate_mesh
+    from gmpas_tools.relocate import relocate_mesh
 
     if (args.from_lat is None) != (args.from_lon is None):
         print("gmpas: --from-lat and --from-lon must be given together, "
@@ -805,7 +807,7 @@ def _prep_relocate(args) -> int:
 
 
 def _prep_create_region(args) -> int:
-    from .prep.region import create_region, region_from_pts, write_graph_info
+    from gmpas_tools.region import create_region, region_from_pts, write_graph_info
 
     if bool(args.polygon) == bool(args.pts):
         print("gmpas: give exactly one of --polygon or --pts", file=sys.stderr)
@@ -839,7 +841,7 @@ def _prep_create_region(args) -> int:
     print(f"partition file: {graph}")
 
     if not args.no_plot:
-        from .prep.region import plot_region
+        from gmpas_tools.region import plot_region
 
         plot_out = args.plot_out or f"{out.with_suffix('')}.png"
         try:
@@ -1256,10 +1258,13 @@ def main(argv=None) -> int:
     if getattr(args, "cache_dir", None):
         os.environ["GMPAS_CACHE_DIR"] = args.cache_dir
 
-    from . import timing
+    from . import _addons, timing
     from .mesh import MeshCacheError
-    from .prep.generate import GenerateError
-    from .remap import RemapError
+    try:
+        from gmpas_tools.generate import GenerateError
+        from gmpas_tools.remap import RemapError
+    except ModuleNotFoundError:          # no tools add-on: neither can be raised
+        GenerateError = RemapError = MeshCacheError
 
     # --cache-dir may have just rewritten the environment, and GMPAS_TIMING is
     # read when `step` is bound rather than on every call, so re-resolve here
@@ -1272,6 +1277,13 @@ def main(argv=None) -> int:
     except (RemapError, MeshCacheError, GenerateError) as exc:
         print(f"\ngmpas: {exc}", file=sys.stderr)
         return 1
+    except BrokenPipeError:
+        # `gmpas info big.nc | head`: the reader has what it wanted. Say
+        # nothing, and point stdout at nothing so Python's own flush at exit
+        # does not raise the same error again with a traceback
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stdout.fileno())
+        return 0
     except (OSError, KeyError, ValueError) as exc:
         # OSError rather than FileNotFoundError alone: a file that is present
         # but unreadable -- truncated mid-transfer, still being written by a
@@ -1281,6 +1293,11 @@ def main(argv=None) -> int:
         print(f"gmpas: {exc}", file=sys.stderr)
         return 1
     except (ImportError, AttributeError) as exc:
+        # an add-on that is not installed: say which extra brings it
+        missing = _addons.missing(exc)
+        if missing:
+            print(f"gmpas: {missing}", file=sys.stderr)
+            return 1
         # ModuleNotFoundError is an ImportError, so both arrive here
         problem = numpy_abi_problem(exc)
         if problem is not None and not os.environ.get("GMPAS_DEBUG"):

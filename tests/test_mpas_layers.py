@@ -129,3 +129,111 @@ def test_the_largest_value_in_view_is_the_cells_own(viewer):
         viewer.extreme("sst", 0, 0, (0, 0.0001, 89.9999, 90), "max")
     with pytest.raises(ValueError, match="not max or min"):
         viewer.extreme("sst", 0, 0, (-180, 180, -90, 90), "mean")
+
+
+# ------------------------------------------- every kind, projection and look
+# These were covered on lat/lon files only; core gmpas draws them on MPAS
+# runs too (viewer._MeshOnGrid), so they are held to it here.
+
+def _png(data: bytes):
+    from PIL import Image
+
+    assert data[:4] == b"\x89PNG"
+    image = Image.open(io.BytesIO(data))
+    assert len(image.convert("RGB").getcolors(1 << 20)) > 1     # not a blank page
+    return image
+
+
+def test_every_layer_kind_draws_on_a_run(viewer, monkeypatch):
+    from gmpas import layers as L
+
+    # Natural Earth fetches are network I/O; features are drawn from what the
+    # environment already has
+    monkeypatch.setattr(L, "_ensure_natural_earth", lambda *a: None)
+    for kind, spec in L.LAYER_KINDS.items():
+        if spec["group"] == "feature" and kind not in ("coastlines", "gridlines"):
+            continue
+        layer = {"kind": kind}
+        if "var" in spec["needs"]:
+            layer["var"] = "sst"
+        if "u" in spec["needs"]:
+            layer.update(u="u10", v="v10")
+        stack = {"layers": [layer, {"kind": "coastlines"}]}
+        _png(viewer.plot("sst", 0, 0, "layers", (-60, 60, -30, 30), 500, 300,
+                         layers=stack))
+
+
+@pytest.mark.parametrize("projection", ["PlateCarree", "Robinson", "Mollweide",
+                                        "EqualEarth", "Orthographic",
+                                        "NorthPolarStereo", "SouthPolarStereo",
+                                        "LambertConformal", "Mercator"])
+def test_every_projection_draws_a_run_with_its_title_inside(viewer, projection):
+    import matplotlib.pyplot as plt
+
+    from gmpas import layers as L
+    from gmpas.viewer import _MeshOnGrid
+
+    extent = (-30.0, 50.0, 20.0, 70.0)
+    stack = viewer.layer_stack({"figure": {"projection": projection, "title": "T"},
+                                "layers": [{"kind": "contourf", "var": "sst"},
+                                           {"kind": "coastlines"}]}, "sst")
+    fig = plt.figure(figsize=(8, 6), dpi=60, layout="constrained")
+    try:
+        L.draw(_MeshOnGrid(viewer, extent, 320, 200), fig, stack, 0, 0, extent)
+        fig.canvas.draw()
+        box = fig._suptitle.get_window_extent(fig.canvas.get_renderer())
+        assert box.y1 <= fig.bbox.height + 0.5
+    finally:
+        plt.close(fig)
+
+
+@pytest.mark.parametrize("extent", [(-179.5, 179.5, -90, 90), (100, 180, -60, -10),
+                                    (-180, 179, -90, -60), (-180, 179, 60, 90),
+                                    (10, 12, 45, 46)])
+@pytest.mark.parametrize("projection", ["Robinson", "Orthographic",
+                                        "LambertConformal", "SouthPolarStereo"])
+def test_every_projection_survives_every_view_of_a_run(viewer, projection, extent):
+    """A reload starts from the global view with the saved projection; a conic
+    map there, or on the far pole, once had corners at inf and failed to draw."""
+    stack = {"figure": {"projection": projection},
+             "layers": [{"kind": "contourf", "var": "sst"}, {"kind": "coastlines"}]}
+    assert viewer.plot("sst", 0, 0, "layers", extent, 320, 240,
+                       layers=stack)[:4] == b"\x89PNG"
+
+
+def test_gridlines_draw_above_a_filled_layer_of_a_run(viewer):
+    """Gridliner pins itself to zorder 2, under any filled layer, whatever
+    zorder it is given -- so it is set afterwards."""
+    import matplotlib.pyplot as plt
+
+    from gmpas import layers as L
+    from gmpas.viewer import _MeshOnGrid
+
+    extent = (-60.0, 60.0, -30.0, 30.0)
+    stack = viewer.layer_stack({"layers": [{"kind": "contourf", "var": "sst"},
+                                           {"kind": "gridlines"}]}, "sst")
+    fig = plt.figure()
+    try:
+        ax = L.draw(_MeshOnGrid(viewer, extent, 300, 150), fig, stack, 0, 0, extent)
+        grid = next(a for a in ax.artists if type(a).__name__ == "Gridliner")
+        fills = [c.get_zorder() for c in ax.collections if hasattr(c, "levels")]
+        assert grid.get_zorder() > max(fills)
+    finally:
+        plt.close(fig)
+
+
+def test_with_no_stack_a_run_starts_from_its_field_coastlines_and_gridlines(viewer):
+    stack = viewer.layer_stack(None, "skintemp")
+    assert [(layer["kind"], layer.get("var")) for layer in stack["layers"]] == \
+        [("contourf", "skintemp"), ("coastlines", None), ("gridlines", None)]
+
+
+@pytest.mark.parametrize("look", ["matplotlib", "grads", "ferret"])
+@pytest.mark.parametrize("side", ["bottom", "right"])
+def test_a_run_s_figure_takes_each_look_and_colorbar_side(viewer, look, side):
+    stack = {"figure": {"look": look, "colorbar": side, "title": "SST",
+                        "subtitle": "a run"},
+             "layers": [{"kind": "contourf", "var": "sst"},
+                        {"kind": "contour", "var": "skintemp"}]}
+    _png(viewer.plot("sst", 0, 0, "layers", (-60, 60, -30, 30), 500, 320,
+                     layers=stack))

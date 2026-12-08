@@ -140,28 +140,6 @@ def test_an_inverted_colour_range_is_refused(tmp_path, simple_mesh_file, capsys)
     assert not (tmp_path / "x.png").exists()
 
 
-def test_a_lat_lon_plot_takes_the_colour_range(tmp_path, monkeypatch):
-    import numpy as np
-    import xarray as xr
-
-    import gmpas.generic
-
-    path = tmp_path / "grid.nc"
-    xr.Dataset({"t2m": (("lat", "lon"), np.arange(12.0).reshape(3, 4))},
-               coords={"lat": [-10.0, 0.0, 10.0], "lon": [0.0, 10.0, 20.0, 30.0]}
-               ).to_netcdf(path)
-    seen = []
-
-    def fake(self, var, time, level, extent, cmap, vmin, vmax, **kw):
-        seen.append((vmin, vmax))
-        return b"png"
-
-    monkeypatch.setattr(gmpas.generic.GenericViewer, "figure", fake)
-    assert main(["plot", str(path), "t2m", "--vmin", "2", "--vmax", "8",
-                 "-o", str(tmp_path / "g.png")]) == 0
-    assert seen == [(2.0, 8.0)]
-
-
 # ---------------------------------------------------------------- path forms
 
 
