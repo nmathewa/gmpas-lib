@@ -84,14 +84,21 @@ def test_the_core_runs_mpas_with_every_addon_missing(tmp_path):
 @pytest.mark.parametrize("args, extra", [
     (["remap", "{dir}"], "tools"),
     (["prep", "hfun", "{dir}/hfun.py"], "tools"),
+    (["prep", "create-region", "{dir}/mesh.nc"], "tools"),
+    (["prep", "scale", "{dir}/mesh.nc", "--scale-factor", "2", "--tan-lat", "0",
+      "--tan-lon", "0"], "tools"),
+    (["prep", "relocate", "{dir}/mesh.nc", "--tan-lat", "0", "--tan-lon", "0"], "tools"),
     (["plot", "{grid}", "t2m", "-o", "{dir}/t.png"], "grid"),
+    (["info", "{grid}"], "grid"),
 ])
 def test_a_missing_addon_is_named_with_its_install_line(tmp_path, args, extra):
     grid = _grid_file(tmp_path / "grid.nc")
     args = [a.format(dir=tmp_path, grid=grid) for a in args]
     out = _core_only(f"from gmpas.cli import main\nraise SystemExit(main({args!r}))")
     assert out.returncode == 1, out.stdout + out.stderr
-    assert f'pip install "gmpas[{extra}]"' in out.stderr, out.stderr[-2000:]
+    from gmpas import _addons
+
+    assert _addons.install_line(extra) in out.stderr, out.stderr[-2000:]
     assert "Traceback" not in out.stderr
 
 
@@ -113,7 +120,7 @@ def test_without_the_chat_addon_there_is_no_chat_panel(tmp_path):
         "    print(json.load(e)['error'])\n"
         "srv.shutdown(); v.close()\n")
     assert out.returncode == 0, out.stderr[-2000:]
-    assert 'pip install "gmpas[chat]"' in out.stdout
+    assert "packages/gmpas-chat" in out.stdout
 
 
 def test_a_metpy_call_without_metpy_names_the_extra():
@@ -154,13 +161,3 @@ def test_the_core_page_has_no_chat_and_slots_for_one():
         assert viewer.PAGE.count(slot) == 1
 
 
-def test_the_chat_panel_is_spliced_in_only_when_the_addon_is_there(monkeypatch):
-    from gmpas import viewer
-
-    dressed = viewer._dressed(viewer.PAGE)
-    assert 'id="chatsec"' in dressed and "ADDON_BOOT.push(chatBoot)" in dressed
-    assert not any(slot in dressed for slot in viewer._SLOTS.values())
-    monkeypatch.setattr(viewer, "_page_addons", lambda: [])
-    bare = viewer._dressed(viewer.PAGE)
-    assert 'id="chatsec"' not in bare
-    assert not any(slot in bare for slot in viewer._SLOTS.values())

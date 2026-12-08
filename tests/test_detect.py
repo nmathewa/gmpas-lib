@@ -127,25 +127,3 @@ def test_the_removed_flag_is_refused(tmp_path, monkeypatch, capsys):
     assert "unrecognized arguments: --generic" in capsys.readouterr().err
 
 
-def test_info_summarises_a_grid(tmp_path, capsys):
-    from gmpas import cli
-
-    assert cli.main(["info", str(_grid(tmp_path))]) == 0
-    out = capsys.readouterr().out
-    assert "grid      : 20 x 40 (lat, lon), global" in out
-    assert "steps     : 2 across 1 file" in out and "t2m ('time', 'lat', 'lon')  K" in out
-
-
-def test_plot_draws_a_grid(tmp_path):
-    from gmpas import cli
-
-    out = tmp_path / "t2m.png"
-    assert cli.main(["plot", str(_grid(tmp_path)), "t2m", "-o", str(out)]) == 0
-    assert out.read_bytes()[:4] == b"\x89PNG"
-
-
-def test_plot_refuses_mpas_only_flags_on_a_grid(tmp_path, capsys):
-    from gmpas import cli
-
-    assert cli.main(["plot", str(_grid(tmp_path)), "t2m", "--symmetric"]) == 1
-    assert "--symmetric is for MPAS output" in capsys.readouterr().err

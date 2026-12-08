@@ -13,7 +13,6 @@ import threading
 import urllib.request
 
 import numpy as np
-import pandas as pd
 import pytest
 import xarray as xr
 
@@ -21,7 +20,6 @@ from conftest import write_mesh
 from gmpas import MpasMesh, native
 from gmpas.series import Series
 from gmpas.viewer import PAGE, Viewer, _handler, bind
-from gmpas_grid.viewer import GenericViewer
 
 # a regional mesh: a 9 x 9 patch of cells one degree apart
 PATCH = [(100.0 + i, float(j)) for i in range(9) for j in range(-4, 5)]
@@ -62,84 +60,8 @@ def test_a_mesh_in_a_classic_format_file_builds(tmp_path, fmt):
 
 # ------------------------------------------------- lat/lon: a missing value
 
-@pytest.fixture
-def masked(tmp_path):
-    """A global grid whose western half is missing, as land is in an SST file."""
-    lon, lat = np.arange(0.0, 360.0, 10.0), np.arange(-80.0, 81.0, 10.0)
-    sst = np.broadcast_to(lon[None, :] + 0.0, (2, lat.size, lon.size)).copy()
-    sst[:, :, lon < 180] = np.nan
-    path = tmp_path / "sst.nc"
-    xr.Dataset({"sst": (("time", "lat", "lon"), sst)},
-               coords={"time": pd.date_range("2024-01-01", periods=2),
-                       "lat": ("lat", lat, {"units": "degrees_north"}),
-                       "lon": ("lon", lon, {"units": "degrees_east"})}).to_netcdf(path)
-    gv = GenericViewer(path, strict=True)
-    srv, url = _serve(gv)
-    yield url
-    srv.shutdown()
-    gv.close()
-
-
-def test_a_probe_of_a_missing_value_is_valid_json(masked):
-    out = _strict(_get(masked + "/api/probe?lon=40&lat=0&var=sst&time=0"))
-    assert out["value"] is None and out["cell"] >= 0
-    sea = _strict(_get(masked + "/api/probe?lon=200&lat=0&var=sst&time=0"))
-    assert sea["value"] == 200.0
-
 
 # ------------------------------------------------------ lat/lon: off the grid
-
-def _epac(tmp_path, lon):
-    """A region of the east Pacific; value = the cell's own longitude."""
-    lat = np.arange(-20.0, 21.0, 2.0)
-    data = np.broadcast_to(lon[None, None, :], (1, lat.size, lon.size)).copy()
-    path = tmp_path / "epac.nc"
-    xr.Dataset({"v": (("time", "lat", "lon"), data)},
-               coords={"time": pd.date_range("2024-01-01", periods=1),
-                       "lat": ("lat", lat, {"units": "degrees_north"}),
-                       "lon": ("lon", lon, {"units": "degrees_east"})}).to_netcdf(path)
-    return GenericViewer(path, strict=True)
-
-
-def test_a_probe_off_a_regional_grid_is_valid_json(tmp_path):
-    gv = _epac(tmp_path, np.arange(200.0, 251.0, 2.0))
-    srv, url = _serve(gv)
-    try:
-        out = _strict(_get(url + "/api/probe?lon=20&lat=0&var=v&time=0"))
-        assert out["cell"] == -1 and out["value"] is None
-    finally:
-        srv.shutdown()
-        gv.close()
-
-
-@pytest.mark.parametrize("name", ["Mercator", "Orthographic", "Robinson",
-                                  "LambertConformal"])
-@pytest.mark.parametrize("lon0", [200.0, 160.0, -160.0])
-def test_a_region_east_of_the_dateline_draws_in_a_projection(tmp_path, name, lon0):
-    """The file says 200..250; a projection says -160..-110. Same place."""
-    gv = _epac(tmp_path, np.arange(lon0, lon0 + 51.0, 2.0))
-    try:
-        home = gv.projected_home(name)
-        params = {k: v for k, v in (("central_longitude", home["plon"]),
-                                    ("central_latitude", home["plat"]),
-                                    ("standard_parallels", home["psp"])) if v is not None}
-        img, on = gv._raster_projected("v", 0, 0, home["extent"], 240, 160,
-                                       (home["proj"], params))
-        assert on.mean() > 0.2, "the region is on the map"
-        want = np.mod(img[on] - lon0, 360.0)
-        assert want.min() >= 0 and want.max() <= 50.0
-        assert np.unique(img[on]).size >= 20, "every column of the region is drawn"
-    finally:
-        gv.close()
-
-
-def test_a_point_given_either_way_round_finds_the_same_cell(tmp_path):
-    gv = _epac(tmp_path, np.arange(200.0, 251.0, 2.0))
-    try:
-        assert gv.probe(-136.0, 0.0, "v", 0, 0) == gv.probe(224.0, 0.0, "v", 0, 0)
-        assert gv.probe(224.0, 0.0, "v", 0, 0)["value"] == 224.0
-    finally:
-        gv.close()
 
 
 # -------------------------------------------------- MPAS: off a regional mesh

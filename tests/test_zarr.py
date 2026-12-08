@@ -46,29 +46,6 @@ def test_a_store_is_one_dataset_and_a_lat_lon_grid(pair):
     assert kind == "generic" and why.startswith("Zarr store · regular lat/lon grid · 5 x 8")
 
 
-def test_a_store_reads_what_the_same_netcdf_reads(pair):
-    from gmpas_grid.viewer import GenericViewer
-
-    store, nc = pair
-    z, n = GenericViewer(store), GenericViewer(nc)
-    try:
-        assert z.labels == n.labels and z.steps == 6
-        assert [(v["name"], v["levels"], v["units"]) for v in z.describe()["variables"]] \
-            == [(v["name"], v["levels"], v["units"]) for v in n.describe()["variables"]]
-        for step, level in ((0, 0), (3, 2), (2, 1)):          # step 2 is all missing
-            a = z._cropped("q", step, level, z.home)
-            b = n._cropped("q", step, level, n.home)
-            np.testing.assert_array_equal(np.asarray(a.values), np.asarray(b.values))
-            assert z.probe(146.0, 0.0, "q", step, level)["value"] == pytest.approx(
-                n.probe(146.0, 0.0, "q", step, level)["value"], nan_ok=True)
-        frame_z = z.frame("q", 3, 1, z.home, "viridis", None, None)
-        frame_n = n.frame("q", 3, 1, n.home, "viridis", None, None)
-        assert frame_z[0] == frame_n[0]                       # the same picture
-    finally:
-        z.close()
-        n.close()
-
-
 def test_mpas_output_in_zarr_is_said_not_read(tmp_path):
     xr.Dataset({"t2m": (("Time", "nCells"), np.zeros((1, 4)))}).to_zarr(
         tmp_path / "mpas.zarr", zarr_format=3)
@@ -86,5 +63,5 @@ def test_a_store_without_zarr_installed_names_the_extra(pair, monkeypatch):
             raise ImportError("no zarr")
         return real(name, *args, **kwargs)
     monkeypatch.setattr(builtins, "__import__", no_zarr)
-    with pytest.raises(ModuleNotFoundError, match=r'pip install "gmpas\[zarr\]"'):
+    with pytest.raises(ModuleNotFoundError, match=r"zarr package; the lat/lon add-on"):
         netcdf.open_any(pair[0])

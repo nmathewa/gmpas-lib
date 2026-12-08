@@ -8,7 +8,7 @@ coastline overlay, `bind`) by importing it, never by changing it.
 graticule, scale bar and extent box, with a slot for whatever controls a page
 needs. The tools that make and change meshes -- create-region, hfun,
 generate, scale, relocate -- are the gmpas_tools add-on
-(`pip install "gmpas[tools]"`); the hfun page is theirs.
+(on the tools branch); the hfun page is theirs.
 """
 
 from __future__ import annotations

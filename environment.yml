@@ -3,7 +3,7 @@
 #   conda env create -f environment.yml
 #   conda activate gmpas
 #   pip install -e . --no-deps
-#   for a in grid chat tools; do pip install -e packages/gmpas-$a --no-deps; done
+#   pip install -e packages/gmpas-<name> --no-deps   # on an add-on branch
 #
 # The scientific stack comes from conda-forge because cartopy and netCDF4 are
 # much easier to install that way than from pip. All of it below is a Python
@@ -40,7 +40,7 @@ dependencies:
   # with units (gmpas[calc] in pyproject.toml, imported only when used)
   - metpy >=1.6
 
-  # Zarr stores (`gmpas view q.zarr`), part of gmpas[grid]; needs
+  # Zarr stores (`gmpas view q.zarr`), part of the lat/lon add-on (grid branch); needs
   # Python 3.11 or newer
   - zarr >=3
 

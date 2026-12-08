@@ -1,11 +1,11 @@
 """The optional parts of gmpas, and how the core reaches them.
 
-The core is the MPAS viewer. Three parts are add-ons, each its own package
-and installed through an extra:
+The core is the MPAS viewer. Three parts are add-ons, each on its own branch
+of the repository and installed from git (`install_line` gives the command):
 
-    gmpas_grid    pip install "gmpas[grid]"    the lat/lon netCDF and Zarr viewer
-    gmpas_chat    pip install "gmpas[chat]"    the chat panel, with API models
-    gmpas_tools   pip install "gmpas[tools]"   remap, scrip, target and the prep tools
+    gmpas_grid    branch grid     the lat/lon netCDF and Zarr viewer
+    gmpas_chat    branch chat     the chat panel, with API models
+    gmpas_tools   branch tools    remap, scrip and the mesh preparation tools
 
 The core never imports an add-on at module level (tests/test_addons.py holds
 it to that): it asks for one here, when a command or a file needs it, and a
@@ -17,12 +17,19 @@ from __future__ import annotations
 import importlib
 import importlib.util
 
-#: add-on -> (its package, the extra that installs it, what it is for)
+#: add-on -> (its package, its branch, what it is for)
 ADDONS = {
     "grid": ("gmpas_grid", "grid", "lat/lon netCDF and Zarr files"),
     "chat": ("gmpas_chat", "chat", "the chat panel and its routes"),
     "tools": ("gmpas_tools", "tools", "remap and the mesh preparation tools"),
 }
+REPO = "https://github.com/nmathewa/gmpas-lib"
+
+
+def install_line(addon: str) -> str:
+    """The command that installs an add-on, from its branch."""
+    _, branch, _ = ADDONS[addon]
+    return f'pip install "git+{REPO}@{branch}#subdirectory=packages/gmpas-{branch}"'
 
 
 class MissingAddon(ModuleNotFoundError):
@@ -30,8 +37,8 @@ class MissingAddon(ModuleNotFoundError):
 
 
 def hint(addon: str) -> str:
-    package, extra, what = ADDONS[addon]
-    return f'{what} need the {package} add-on: pip install "gmpas[{extra}]"'
+    package, _, what = ADDONS[addon]
+    return f"{what} need the {package} add-on: {install_line(addon)}"
 
 
 def have(addon: str) -> bool:

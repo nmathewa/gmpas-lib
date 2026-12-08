@@ -51,21 +51,14 @@ dependencies = [
 gmpas = "gmpas.cli:main"
 
 [project.optional-dependencies]
-# gmpas itself is the MPAS viewer. The rest are add-ons, each its own package
-# built from packages/ in this repository and released with the same version,
-# pinned here so an install can never mix two releases:
-#   grid   the lat/lon viewer: netCDF grids (ERA5, CMIP, satellite) and Zarr
-#   chat   the chat panel, with API models (docs/chat.md)
-#   tools  remap, scrip, target and the prep tools that make and change meshes;
-#          remapping also needs ESMF_RegridWeightGen on PATH (docs/REMAPPING.md)
-#   calc   MetPy, for mpcalc.* calculations in scripts and chat
-grid = ["gmpas-grid==0.9.0"]
-chat = ["gmpas-chat==0.9.0"]
-tools = ["gmpas-tools==0.9.0"]
+# gmpas is the MPAS viewer. Its add-ons -- the lat/lon viewer, the chat, the
+# remap and mesh tools -- live on their own branches of this repository and
+# install from git, e.g.
+#   pip install "git+https://github.com/nmathewa/gmpas-lib@grid#subdirectory=packages/gmpas-grid"
+# (likewise @chat and @tools). The settings below that name packages/ are for
+# those branches, and are kept here so the file is the same on all of them.
+#   calc   MetPy, for mpcalc.* calculations in scripts
 calc = ["metpy>=1.6"]
-all = ["gmpas[grid,chat,tools,calc]"]
-# Zarr stores come with the lat/lon viewer; the old extra name still works.
-zarr = ["gmpas[grid]"]
 test = ["pytest>=7.0"]
 dev = ["gmpas[test]", "ruff>=0.4"]
 # The Read the Docs site (.readthedocs.yaml, docs/conf.py).
@@ -89,11 +82,14 @@ packages = ["src/gmpas"]
 # the exclude silently does not apply. Checked by tests/test_packaging.py,
 # because the failure is invisible until someone downloads the sdist.
 # The docs videos are for Read the Docs, and about 5 MB.
-# The add-ons in packages/ are their own distributions, each with its own sdist.
+# The add-ons in packages/ (on their branches) are their own distributions.
 exclude = ["docs/demo/data/**", "docs/demo/site/**", "docs/_static/**", "packages/**"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# the shared helpers (conftest.write_mesh, ...) import from anywhere, so an
+# add-on branch's tests under packages/ can use them
+pythonpath = ["tests"]
 markers = [
     # builds a wheel and an sdist, which is about a minute. Run by default
     # because what ships is worth checking; `-m "not slow"` to skip.

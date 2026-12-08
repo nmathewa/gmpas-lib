@@ -1102,3 +1102,18 @@ def test_an_empty_frame_has_no_data_range():
 
     assert data_range(np.full((3, 4), np.nan)) is None
     assert data_range(np.array([[np.nan, 2.0], [5.0, np.nan]])) == (2.0, 5.0)
+
+
+def test_the_mpas_viewer_plots_only_a_hovmoller(tmp_path):
+    """/api/plot on the MPAS page draws the native Hovmöller (#111) and refuses
+    every --generic kind by name rather than drawing something else."""
+    from conftest import write_mesh
+    from gmpas.viewer import Viewer
+
+    write_mesh(tmp_path / "history.2012-01-01_00.00.00.nc", [(0.0, 0.0), (10.0, 0.0)])
+    v = Viewer(tmp_path, nx=40, ny=30)
+    try:
+        with pytest.raises(ValueError, match="no 'contourf' plot"):
+            v.plot("areaCell", 0, 0, "contourf", v.home)
+    finally:
+        v.close()

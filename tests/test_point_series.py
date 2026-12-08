@@ -223,50 +223,6 @@ def test_a_bad_request_is_an_error_not_a_hang(run):
 # ------------------------------------------------------- the generic side
 
 
-@pytest.fixture
-def grid(tmp_path):
-    """Three files of two steps each on a regular grid."""
-    import pandas as pd
-
-    from gmpas_grid.viewer import GenericViewer
-
-    lat, lon = np.linspace(-10, 10, 5), np.linspace(0, 40, 9)
-    for k, month in enumerate(("01", "02", "03")):
-        t = 100 * k + np.arange(2)[:, None, None] + np.zeros((2, lat.size, lon.size))
-        xr.Dataset({"t2m": (("time", "lat", "lon"), t, {"units": "K"})},
-                   coords={"time": pd.date_range(f"2024-{month}-01", periods=2),
-                           "lat": lat, "lon": lon}
-                   ).to_netcdf(tmp_path / f"era5_{month}.nc")
-    gv = GenericViewer(tmp_path)
-    yield gv
-    gv.close()
-
-
-def test_both_viewers_answer_a_point_series_the_same_way(grid):
-    state = _wait(grid, 20.0, 0.0, "t2m", 0)
-    assert set(state) == {"state", "cell", "lon", "lat", "label", "labels", "values"}
-    assert state["values"] == [0.0, 1.0, 100.0, 101.0, 200.0, 201.0]
-    assert state["labels"][0].startswith("2024-01-01")
-
-
-def test_a_point_off_the_grid_says_so(grid):
-    with pytest.raises(ValueError, match="outside the grid"):
-        grid.series_at_point(300.0, 80.0, "t2m", 0)
-
-
-def test_the_generic_series_reports_progress_and_can_be_cancelled(grid):
-    seen = []
-    grid._series_at("t2m", 20.0, 0.0, 0, progress=lambda d, t: seen.append((d, t)))
-    assert seen == [(1, 3), (2, 3), (3, 3)]
-
-    from gmpas.jobs import Cancelled
-
-    cancel = threading.Event()
-    cancel.set()
-    with pytest.raises(Cancelled):
-        grid._series_at("t2m", 20.0, 0.0, 0, cancel=cancel)
-
-
 def test_closing_a_series_waits_for_its_background_scan(tmp_path):
     """A scan left reading past its Series meets whatever writes netCDF next,
     and HDF5 answers a concurrent read-and-write with a segfault, not a stale

@@ -167,22 +167,6 @@ def test_a_time_varying_field_offers_the_hovmoller(viewer):
     assert "kinds" not in rows["areaCell"]                     # static: no time axis
 
 
-def test_the_mpas_kind_table_matches_the_generic_one():
-    """One page serves both viewers; a kind both offer must mean the same thing
-    in each. The section is a figure like the Hovmöller."""
-    from gmpas import viewer
-    from gmpas_grid import viewer as generic
-
-    shared = set(viewer.KIND_CAPS) & set(generic.KIND_CAPS)
-    assert shared == {"map", "hovmoller", "section", "layers"}
-    # layers differ in one thing: an MPAS figure of layers has no GIF yet
-    assert {k for k in viewer.KIND_CAPS["layers"]
-            if viewer.KIND_CAPS["layers"][k] != generic.KIND_CAPS["layers"][k]} == {"gif"}
-    for kind in shared - {"layers"}:
-        assert viewer.KIND_CAPS[kind] == generic.KIND_CAPS[kind]
-    assert viewer.KIND_CAPS["section"] == viewer.KIND_CAPS["hovmoller"]
-
-
 def test_the_hovmoller_travels_over_http(viewer):
     """202 while it reads, then the PNG with every step's row for the marker."""
     import json

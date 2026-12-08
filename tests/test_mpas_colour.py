@@ -64,26 +64,6 @@ def test_the_mpas_page_is_offered_every_palette_and_the_colour_options(viewer):
         set(meta["colour_options"])
 
 
-def test_the_generic_and_mpas_pages_are_offered_the_same_colours(viewer, tmp_path):
-    """One table, two viewers: a palette added for one cannot miss the other."""
-    import pandas as pd
-    import xarray as xr
-
-    from gmpas_grid.viewer import GenericViewer
-
-    lat, lon = np.linspace(0, 10, 5), np.linspace(0, 10, 5)
-    xr.Dataset({"t": (("time", "lat", "lon"), np.zeros((1, 5, 5)))},
-               coords={"time": pd.date_range("2024", periods=1), "lat": lat, "lon": lon}
-               ).to_netcdf(tmp_path / "g.nc")
-    gv = GenericViewer(tmp_path / "g.nc")
-    try:
-        generic, mpas = gv.describe(), viewer.describe()
-    finally:
-        gv.close()
-    for key in ("cmaps", "ramps", "palettes", "colour_options"):
-        assert generic[key] == mpas[key], key
-
-
 # -------------------------------------------------------------- the fast map
 
 

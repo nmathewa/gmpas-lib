@@ -57,16 +57,18 @@ def open_any(path, **kwargs):
 
     A netCDF file opens as it always has, with the netCDF4 engine; the caller
     holds LOCK, as for any netCDF read. A Zarr store is not HDF5 and needs no
-    lock, but taking it is harmless. Zarr is the optional `gmpas[zarr]`."""
+    lock, but taking it is harmless. Zarr comes with the lat/lon add-on."""
     import xarray as xr
 
     if is_zarr(path):
         try:
             import zarr  # noqa: F401
         except ImportError:
+            from . import _addons
+
             raise ModuleNotFoundError(
-                f'{path} is a Zarr store, which needs: pip install "gmpas[zarr]"',
-                name="zarr") from None
+                f"{path} is a Zarr store, which needs the zarr package; the lat/lon "
+                f"add-on brings it: {_addons.install_line('grid')}", name="zarr") from None
         kwargs.pop("engine", None)
         return xr.open_zarr(path, **kwargs)
     return xr.open_dataset(path, **{"engine": "netcdf4", **kwargs})

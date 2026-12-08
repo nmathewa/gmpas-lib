@@ -18,15 +18,6 @@ from conftest import write_mesh
 from gmpas.dashboard import build, router
 from gmpas.viewer import bind
 
-HFUN = """
-import numpy as np
-
-hfun_min = 200.0
-
-def get_hfun(lon, lat):
-    return np.full(lon.size, hfun_min)
-"""
-
 
 @pytest.fixture
 def mesh_file(tmp_path):
@@ -35,17 +26,19 @@ def mesh_file(tmp_path):
 
 
 @pytest.fixture
-def hfun_file(tmp_path):
-    p = tmp_path / "hfun.py"
-    p.write_text(HFUN)
-    return p
+def run_dir(tmp_path):
+    """A one-file run: `gmpas view` serves it and its mesh, two sources."""
+    run = tmp_path / "run"
+    run.mkdir()
+    write_mesh(run / "history.2012-01-01_00.00.00.nc",
+               [(float(i) * 3.0, 0.0) for i in range(12)])
+    return run
 
 
 @pytest.fixture
-def server(mesh_file, hfun_file):
-    """A live two-source dashboard: a mesh and an hfun."""
-    sources, _banner = build(mesh_path=str(mesh_file), hfun_path=str(hfun_file),
-                             nx=40, ny=30)
+def server(run_dir):
+    """A live two-source dashboard: a run and its mesh."""
+    sources, _banner = build(str(run_dir), nx=40, ny=30)
     srv = bind(router(sources), 0)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{srv.server_address[1]}", sources
@@ -65,14 +58,14 @@ def test_the_root_opens_the_first_source(server):
     """No index page: the address opens the first page straight away (the
     run's viewer when there is a run), and the others keep their own paths."""
     base, sources = server
-    assert [s.slug for s in sources] == ["mesh", "hfun"]
+    assert [s.slug for s in sources] == ["run", "mesh"]
     with urllib.request.urlopen(base + "/") as r:
-        assert r.status == 200 and r.geturl() == base + "/mesh/"
+        assert r.status == 200 and r.geturl() == base + "/run/"
 
 
 def test_each_source_serves_its_own_page(server):
     base, _ = server
-    for slug in ("mesh", "hfun"):
+    for slug in ("run", "mesh"):
         status, body = get(base, f"/{slug}/")
         assert status == 200
         assert b"<!doctype html>" in body.lower()
@@ -80,13 +73,12 @@ def test_each_source_serves_its_own_page(server):
 
 def test_each_source_has_its_own_api(server):
     base, _ = server
+    run = json.loads(get(base, "/run/api/meta")[1])
     mesh = json.loads(get(base, "/mesh/api/meta")[1])
-    hfun = json.loads(get(base, "/hfun/api/meta")[1])
 
     assert mesh["facts_label"] == "mesh"
     assert mesh["cells"] == 12
-    assert hfun["facts_label"] == "distance function"
-    assert "cells" not in hfun
+    assert "variables" in run and "facts_label" not in run
 
 
 def test_a_prefix_without_a_slash_redirects_to_one(server):
@@ -113,11 +105,12 @@ def test_a_frame_comes_back_from_the_right_source(server):
     base, _ = server
     extent = "-40,40,-20,20"
     _, mesh_png = get(base, f"/mesh/api/frame?extent={extent}&field=cell_width_km")
-    _, hfun_png = get(base, f"/hfun/api/frame?extent={extent}&field=cell_width_km")
+    _, run_png = get(base, f"/run/api/frame?var=lonCell&time=0&level=0&extent={extent}")
 
     assert mesh_png[:8] == b"\x89PNG\r\n\x1a\n"
-    assert hfun_png[:8] == b"\x89PNG\r\n\x1a\n"
-    assert mesh_png != hfun_png
+    assert run_png[:8] == b"\x89PNG\r\n\x1a\n"
+    # cells of one size (the mesh page) against longitudes that vary (the run)
+    assert mesh_png != run_png
 
 
 # -------------------------------------------------------------- the switcher
@@ -133,12 +126,6 @@ def test_no_page_carries_a_switcher(server):
 # ------------------------------------------------------------------ assembly
 
 
-def test_a_mesh_and_an_hfun_are_two_sources(mesh_file, hfun_file):
-    sources, banner = build(mesh_path=str(mesh_file), hfun_path=str(hfun_file))
-    assert [s.slug for s in sources] == ["mesh", "hfun"]
-    assert "max cell size gradient" in banner       # the hfun report is printed
-
-
 def test_a_mesh_alone_is_one_source(mesh_file):
     sources, banner = build(mesh_path=str(mesh_file))
     assert [s.slug for s in sources] == ["mesh"]
@@ -148,17 +135,6 @@ def test_a_mesh_alone_is_one_source(mesh_file):
 def test_nothing_to_view_is_refused_before_binding():
     with pytest.raises(ValueError, match="nothing to view"):
         build()
-
-
-def test_a_bad_hfun_fails_on_the_command_line_not_in_a_tab(mesh_file, tmp_path):
-    """Sources are constructed before the server binds, so this is an error
-    the user sees at the prompt rather than a 500 in a browser."""
-    from gmpas_tools.hfun import HfunError
-
-    bad = tmp_path / "hfun.py"
-    bad.write_text("hfun_min = 12.0\n")
-    with pytest.raises(HfunError):
-        build(mesh_path=str(mesh_file), hfun_path=str(bad))
 
 
 # ------------------------------------------------- one source, as it always was

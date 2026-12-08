@@ -32,28 +32,6 @@ def test_the_two_version_strings_agree():
     assert gmpas.__version__ == _declared_version()
 
 
-ADDONS = ("grid", "chat", "tools")
-
-
-@pytest.mark.skipif(not PYPROJECT.exists(),
-                    reason="installed without the source tree")
-def test_gmpas_and_its_addons_are_one_release():
-    """Four packages, one version: each add-on, the gmpas it requires, and
-    the add-on gmpas's extra pins. A release that bumped three of the four
-    would install a mix nobody tested."""
-    import tomllib
-
-    core = tomllib.loads(PYPROJECT.read_text())["project"]
-    version = core["version"]
-    extras = core["optional-dependencies"]
-    for name in ADDONS:
-        addon = tomllib.loads((PYPROJECT.parent / "packages" / f"gmpas-{name}" /
-                               "pyproject.toml").read_text())["project"]
-        assert addon["version"] == version, name
-        assert f"gmpas=={version}" in addon["dependencies"], name
-        assert extras[name] == [f"gmpas-{name}=={version}"], name
-
-
 def test_the_version_is_a_release_number():
     assert re.fullmatch(r"\d+\.\d+\.\d+", gmpas.__version__), gmpas.__version__
 

@@ -82,16 +82,3 @@ def test_the_core_wheel_is_the_viewer_alone(tmp_path):
         tops = {n.split("/", 1)[0] for n in zf.namelist()}
     assert "gmpas" in tops
     assert not tops & {"gmpas_grid", "gmpas_chat", "gmpas_tools"}
-
-
-@pytest.mark.slow
-@pytest.mark.parametrize("name", ["grid", "chat", "tools"])
-def test_each_addon_wheel_holds_its_own_package(tmp_path, name):
-    wheel = _build("wheel", tmp_path, ROOT / "packages" / f"gmpas-{name}")
-    with zipfile.ZipFile(wheel) as zf:
-        names = zf.namelist()
-        meta = zf.read(next(n for n in names if n.endswith("METADATA"))).decode()
-    packages = {n.split("/", 1)[0] for n in names if not n.split("/", 1)[0]
-                .endswith(".dist-info")}
-    assert packages == {f"gmpas_{name}"}
-    assert "Requires-Dist: gmpas==" in meta
