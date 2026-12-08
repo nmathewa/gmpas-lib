@@ -1578,18 +1578,48 @@ def _serve_bind(handler, viewer, q: dict):
     return handler._send(json.dumps(body).encode(), "application/json", status)
 
 
+#: The add-ons that bring page code of their own (a `page` module), and the
+#: slots in PAGE it goes into.
+PAGE_ADDONS = ("chat",)
+_SLOTS = {"CSS": "/*gmpas:addon-css*/\n", "PANEL": "<!--gmpas:addon-panel-->\n",
+          "JS": "//gmpas:addon-js\n"}
+
+
+def _page_addons() -> list:
+    return [_addons.require(a, "page") for a in PAGE_ADDONS if _addons.have(a)]
+
+
+def _dressed(html: str) -> str:
+    """`html` with each installed add-on's styles, panel and script in their
+    slots; with none installed, the slots are simply empty."""
+    pages = _page_addons()
+    for part, slot in _SLOTS.items():
+        html = html.replace(slot, "".join(getattr(p, part) for p in pages))
+    return html
+
+
+def _addon_routes(path: str):
+    """The page module that answers `path` (/api/<add-on>/...), or None."""
+    for addon in PAGE_ADDONS:
+        if path == f"/api/{addon}" or path.startswith(f"/api/{addon}/"):
+            return addon
+    return None
+
+
 def _handler(viewer: Viewer, html: str = ""):
     """Routes for one run. `html` overrides the page, which is how the
     dashboard splices its source switcher in without forking `PAGE`."""
-    html = html or PAGE
+    html = _dressed(html or PAGE)
 
     class Handler(PageHandler):
         def do_POST(self):
-            # the one write: the model form saves chat.conf, key and all. A
-            # browser sends Origin on every POST, and JSON from another site
-            # would need a preflight this server never answers
+            # the only writes are an add-on's own forms (the chat's model
+            # form saves chat.conf, key and all). A browser sends Origin on
+            # every POST, and JSON from another site would need a preflight
+            # this server never answers
             url = urlparse(self.path)
-            if url.path != "/api/chat/config":
+            addon = _addon_routes(url.path)
+            if addon is None:
                 return self.send_error(404)
             # exactly this page's origin, port and all: another page on this
             # machine could otherwise point the saved key at its own server
@@ -1612,15 +1642,10 @@ def _handler(viewer: Viewer, html: str = ""):
             except ValueError:
                 return self._send(b'{"error": "not a form"}', "application/json", 400)
             try:
-                chat = _addons.require("chat")
-                got = chat.save_settings(given)
+                status, got = _addons.require(addon, "page").post(url.path, given)
             except _addons.MissingAddon as exc:
-                return self._send(json.dumps({"error": str(exc)}).encode(),
-                                  "application/json", 400)
-            except chat.ChatError as exc:
-                return self._send(json.dumps({"error": str(exc)}).encode(),
-                                  "application/json", 400)
-            return self._send(json.dumps(got).encode(), "application/json")
+                status, got = 400, {"error": str(exc)}
+            return self._send(json.dumps(got).encode(), "application/json", status)
 
         def do_GET(self):
             url = urlparse(self.path)
@@ -1641,11 +1666,11 @@ def _handler(viewer: Viewer, html: str = ""):
                     meta = {**viewer.describe(),
                             "script": {"keys": _script.keys(),
                                        "startup": _script.startup()}}
-                    # the chat panel: the model named in chat.conf, or the
-                    # form that names one. gmpas ships no model, and with no
-                    # chat add-on there is no panel at all
-                    if _addons.have("chat"):
-                        meta["chat"] = _addons.require("chat").settings()
+                    # what each add-on's panel needs to start (the chat's
+                    # model, from chat.conf); with no add-on, no panel
+                    for addon in PAGE_ADDONS:
+                        if _addons.have(addon):
+                            meta[addon] = _addons.require(addon, "page").meta()
                     return self._send(json.dumps(meta).encode(), "application/json")
                 if url.path == "/api/dims":
                     return _serve_dims(self, viewer, q)
@@ -1794,25 +1819,14 @@ def _handler(viewer: Viewer, html: str = ""):
                         return self._send(json.dumps({"error": str(exc)}).encode(),
                                           "application/json", 400)
                     return self._send(json.dumps(state).encode(), "application/json")
-                if url.path == "/api/chat":
+                if (addon := _addon_routes(url.path)) is not None:
                     try:
-                        chat = _addons.require("chat")
+                        status, got = _addons.require(addon, "page").get(url.path, q,
+                                                                         viewer)
                     except _addons.MissingAddon as exc:
-                        return self._send(json.dumps({"error": str(exc)}).encode(),
-                                          "application/json", 400)
-                    try:
-                        try:
-                            said = json.loads(q.get("history") or "[]")
-                        except ValueError:
-                            said = []
-                        got = chat.ask(q.get("text", ""), viewer.describe(),
-                                       q.get("script", ""), history=said)
-                    except chat.ChatError as exc:
-                        # `kind` tells the model's own words from a fault
-                        return self._send(
-                            json.dumps({"error": str(exc), "kind": exc.kind}).encode(),
-                            "application/json", 400)
-                    return self._send(json.dumps(got).encode(), "application/json")
+                        status, got = 400, {"error": str(exc)}
+                    return self._send(json.dumps(got).encode(), "application/json",
+                                      status)
                 if url.path == "/api/projbox":
                     # a lon/lat region as the box that holds it in a projection
                     from .projection import make_crs, projected_extent
@@ -2280,30 +2294,13 @@ body.layering #cmapsec,body.layering #rangesec,body.layering #coloursec{display:
 #right .sec.min>label.fold::before{content:"\u25b8"}
 #right .sec.min>label.fold{margin-bottom:0}
 #right .sec.min>:not(label.fold){display:none!important}
-#chatcfg summary{cursor:pointer;color:var(--dim);font-size:11px;margin-top:8px}
-#chatcfg input,#chatcfg select{width:100%;box-sizing:border-box}
-#chatcfg label{display:block;margin-top:6px}
 #scriptsec summary{cursor:pointer;color:var(--dim);font-size:11px;
                    text-transform:uppercase;letter-spacing:.06em}
 #scriptBox{width:100%;box-sizing:border-box;height:150px;font:11px monospace;
            margin-top:6px;resize:vertical;white-space:pre}
 #scriptsec .row{display:flex;gap:6px}
-#scripthint.bad,#chathint.bad,#cfghint.bad{color:#e88}
-/* With a model to ask, the right panel is the chat box and what cannot be
-   asked for: animation, export, the probe. The rest is one button away. */
-body.chat #right{width:300px}
-body.chat:not(.allctl) #projsec,body.chat:not(.allctl) #cmapsec,
-body.chat:not(.allctl) #coloursec,body.chat:not(.allctl) #rangesec,
-body.chat:not(.allctl) #extentsec{display:none!important}
-#chatText{width:100%;box-sizing:border-box;resize:vertical;font:12px inherit}
-#chatlog{max-height:260px;overflow-y:auto;margin-bottom:6px}
-#chatlog .q{color:var(--fg);margin:6px 0 2px}
-#chatlog .a{font:11px monospace;white-space:pre-wrap;color:var(--dim);
-            border-left:2px solid var(--line);padding-left:6px}
-#chatlog .a.bad{color:#e88}
-#chatlog .a.said{font:inherit;color:var(--fg)}
-#chatlog .ran{font:11px monospace;white-space:pre-wrap;color:var(--dim);opacity:.8;
-  border-left:2px solid var(--dim);padding-left:6px;margin:2px 0 6px}
+#scripthint.bad{color:#e88}
+/*gmpas:addon-css*/
 #lyJsonBox{width:100%;box-sizing:border-box;height:180px;font:11px monospace;margin-top:6px}
 #lyFig summary{cursor:pointer;color:var(--dim);font-size:11px;margin-top:8px}
 #hovmark{position:absolute;height:0;border-top:2px dashed #111;pointer-events:none;
@@ -2501,33 +2498,7 @@ button.on{background:var(--accent);color:var(--on-accent);border-color:var(--acc
 <div id="right">
   <h1>options</h1>
 
-  <div class="sec" id="chatsec" style="display:none"><label>ask</label>
-    <div id="chatlog"></div>
-    <textarea id="chatText" maxlength="500" rows="2" spellcheck="false"
-      placeholder="wind speed over Africa, in Mercator"></textarea>
-    <div class="row" style="margin-top:6px"><button id="chatGo" style="flex:1">ask</button>
-      <button id="chatAll" title="show or hide the other controls">controls</button></div>
-    <div class="hint" id="chathint"></div>
-    <details id="chatcfg"><summary>model</summary>
-      <div class="hint">gmpas ships no model: name a server you can reach. Saved in
-        <span id="cfgpath"></span>, readable by you only.</div>
-      <!-- a form, because browsers warn about a password field outside one -->
-      <form id="cfgForm" style="margin:0">
-      <label for="cfgProvider">provider</label>
-      <select id="cfgProvider"></select>
-      <label for="cfgUrl">url</label>
-      <input id="cfgUrl" spellcheck="false" autocomplete="off"
-        placeholder="http://127.0.0.1:11434">
-      <label for="cfgModel">model</label>
-      <input id="cfgModel" spellcheck="false" autocomplete="off" placeholder="qwen3:8b">
-      <label for="cfgKey">API key</label>
-      <input id="cfgKey" type="password" autocomplete="off" placeholder="none">
-      <div class="row" style="margin-top:6px"><button id="cfgSave" type="submit" style="flex:1">save</button>
-        <button id="cfgClear" type="button" title="remove the saved key">forget key</button></div>
-      </form>
-      <div class="hint" id="cfghint"></div>
-    </details>
-  </div>
+<!--gmpas:addon-panel-->
 
   <div class="sec" id="dimssec" style="display:none"><label>dimensions</label>
     <div class="hint" id="dimswhy"></div>
@@ -2793,7 +2764,7 @@ async function boot(){
   // "loading…" with no explanation
   const first = M.variables.find(v=>!v.static) ?? M.variables[0];
   if(!first){ say("this file has no variables to draw"); return; }
-  scriptBoot(); chatBoot();
+  scriptBoot(); ADDON_BOOT.forEach(f=>f());
   if(M.script && M.script.startup){      // gmpas view --script
     $("#scriptBox").value=M.script.startup; $("#scriptsec").open=true;
     if(await scriptRun(M.script.startup, first.name)) return;
@@ -2839,105 +2810,10 @@ function scriptBoot(){
   $("#scripthint").title=Object.entries(M.script.keys)
     .map(([k,h])=>`${k}: ${h}`).join("\\n");
 }
-// Asking in words: a model the user runs writes the script, the server checks
-// it as it checks any script, and it lands in the script box -- so what was
-// understood is on the page to read and to correct.
-function chatSay(text, bad){
-  const h=$("#chathint"); h.textContent=text; h.classList.toggle("bad", !!bad);
-}
-const CHAT=[];
-function chatLine(cls, text){
-  const d=document.createElement("div"); d.className=cls; d.textContent=text;
-  $("#chatlog").append(d); $("#chatlog").scrollTop=1e9;
-  return d;
-}
-// The right panel is the chat box. With a model named in chat.conf it asks
-// that model; with none, its model form is open and asking waits for it.
-const PLACEHOLDER={ollama:"http://127.0.0.1:11434", openai:"http://127.0.0.1:8000/v1",
-                   anthropic:"https://api.anthropic.com"};
-function chatBoot(){
-  if(!M.chat || !M.script) return;
-  $("#chatsec").style.display="";
-  const c=M.chat;
-  if(!$("#cfgProvider").options.length)
-    (c.providers||["ollama"]).forEach(n=>{ const o=document.createElement("option");
-      o.value=o.textContent=n; $("#cfgProvider").append(o); });
-  $("#cfgProvider").value=c.provider||"ollama";
-  $("#cfgUrl").value=c.url||""; $("#cfgModel").value=c.model||"";
-  $("#cfgUrl").placeholder=PLACEHOLDER[$("#cfgProvider").value]||"";
-  $("#cfgKey").value="";
-  $("#cfgKey").placeholder=c.has_key ? "saved \u2014 leave empty to keep" : "none";
-  $("#cfgClear").style.display=c.has_key ? "" : "none";
-  $("#cfgpath").textContent=c.path||"chat.conf";
-  $("#chathint").style.whiteSpace="pre-wrap";
-  if(c.error || !c.configured){
-    // with no model, gmpas still reads plain requests itself (gmpas_chat.parse)
-    $("#chatGo").disabled=false; $("#chatAll").style.display="none";
-    $("#chatcfg").open=true;
-    chatSay(c.error || "gmpas reads plain requests itself; name a model below for the rest",
-            !!c.error);
-    return;
-  }
-  $("#chatGo").disabled=false; $("#chatAll").style.display="";
-  document.body.classList.add("chat");
-  $("#right h1").textContent="ask";
-  chatSay(`answered by ${c.model}`);
-  relayout();
-}
-async function chatSave(clear){
-  const body={provider:$("#cfgProvider").value, url:$("#cfgUrl").value.trim(),
-              model:$("#cfgModel").value.trim()};
-  const key=$("#cfgKey").value.trim();
-  if(key) body.key=key;
-  if(clear) body.clear_key=true;
-  $("#cfgSave").disabled=true;
-  try{
-    const r=await fetch("api/chat/config", {method:"POST",
-      headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
-    const d=await r.json().catch(()=>({error:`the server answered ${r.status}`}));
-    if(!r.ok){ $("#cfghint").textContent=d.error; $("#cfghint").classList.add("bad"); return; }
-    M.chat=d; $("#cfghint").classList.remove("bad");
-    $("#cfghint").textContent=clear ? "the key is forgotten" : "saved";
-    if(d.configured && !clear) $("#chatcfg").open=false;
-    chatBoot();
-  }finally{ $("#cfgSave").disabled=false; }
-}
-$("#cfgForm").onsubmit=e=>{ e.preventDefault(); chatSave(false); };
-$("#cfgClear").onclick=()=>chatSave(true);
-$("#cfgProvider").onchange=()=>{ $("#cfgUrl").placeholder=PLACEHOLDER[$("#cfgProvider").value]||""; };
-async function chatAsk(){
-  const text=$("#chatText").value.trim();
-  if(!text || !cur || $("#chatGo").disabled) return;
-  $("#chatGo").disabled=true; $("#chatText").value="";
-  chatLine("q", text);
-  const a=chatLine("a", M.chat.model ? `asking ${M.chat.model}\\u2026` : "reading\\u2026");
-  try{
-    const r=await fetch("api/chat?"+new URLSearchParams({text, script:scriptText(),
-      history:JSON.stringify(CHAT.slice(-6))}));
-    const d=await r.json();
-    // what was said is sent with the next request: "no, the other one" and
-    // "still the same" mean nothing without it
-    CHAT.push({request:text, reply:r.ok ? d.script : "# "+d.error});
-    // the model's own words -- it cannot, or it was not asked about the map --
-    // are an answer, not a fault: only a fault is shown as one
-    if(!r.ok){
-      a.textContent=String(d.error); a.classList.add(d.kind==="said" ? "said" : "bad");
-      return; }
-    $("#scriptBox").value=d.script;
-    a.textContent=d.script.trim();
-    if(d.parsed) chatLine("ran", "read by gmpas itself; no model was asked");
-    // what the view now reads, in xarray: the transcript (gmpas.transcript)
-    if(d.ran) chatLine("ran", d.ran.trim()).title="the data this view reads, as xarray";
-    const ok=await scriptRun(d.script);
-    if(ok && ANSWER){
-      chatLine("q", ANSWER);
-      CHAT[CHAT.length-1].reply+="# "+ANSWER+"\\n";      // a follow-up may refer to it
-    }
-    if(!ok){
-      a.textContent+="\\n"+$("#scripthint").textContent; a.classList.add("bad"); }
-  }catch(e){ a.textContent="no answer: "+e; a.classList.add("bad"); }
-  finally{ $("#chatGo").disabled=false; $("#chatlog").scrollTop=1e9; }
-}
+// an add-on's own page code (the chat panel) is spliced in here by
+// gmpas.viewer._dressed, and starts with the page from ADDON_BOOT
+const ADDON_BOOT=[];
+//gmpas:addon-js
 function scriptSay(text, bad){
   const h=$("#scripthint"); h.textContent=text; h.classList.toggle("bad", !!bad);
 }
@@ -3106,12 +2982,6 @@ async function scriptSet(s, first){
   return true;
 }
 $("#scriptApply").onclick = ()=>scriptRun($("#scriptBox").value);
-$("#chatGo").onclick = chatAsk;
-$("#chatAll").onclick = ()=>{ document.body.classList.toggle("allctl"); };
-$("#chatText").addEventListener("keydown", e=>{
-  e.stopPropagation();                 // typing is not the map's arrow keys
-  if(e.key==="Enter" && !e.shiftKey){ e.preventDefault(); chatAsk(); }
-});
 $("#scriptFrom").onclick = ()=>{ if(!cur) return;
   $("#scriptBox").value=scriptText(); scriptSay("this view, as a script"); };
 $("#scriptCopy").onclick = ()=>{

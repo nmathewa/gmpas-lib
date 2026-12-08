@@ -202,3 +202,4 @@ def test_a_request_not_read_whole_goes_to_the_model():
     cfg = {"url": "http://nowhere", "model": "stand-in", "timeout": 5.0, "log": "off"}
     got = chat.ask("skin temperature, but warmer looking", META, VIEW, cfg=cfg, post=post)
     assert seen and not got.get("parsed")
+

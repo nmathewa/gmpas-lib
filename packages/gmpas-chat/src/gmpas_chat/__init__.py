@@ -1187,9 +1187,10 @@ def _parsed(text: str, meta: dict, current: str) -> tuple[dict | None, list[str]
     from . import parse
 
     got = parse.read(text, meta, current)
-    unread = [w for w in got["leftover"] if w] or ["nothing it could place"]
+    if got["why"]:
+        return None, [got["why"]]
     if got["script"] is None:
-        return None, ["not placed: " + ", ".join(unread)]
+        return None, ["not placed: " + (", ".join(got["leftover"]) or "anything")]
     shown = _shown(current, meta)
     try:
         written, state = _script.read(got["script"], meta, shown)

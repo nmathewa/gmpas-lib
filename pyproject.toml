@@ -119,3 +119,4 @@ select = ["E", "F", "I", "UP", "B", "NPY"]
 # viewer.PAGE is the browser page (HTML, CSS and JavaScript) as one string;
 # its lines are not Python and are not wrapped to Python's width
 "src/gmpas/viewer.py" = ["E501"]
+"packages/gmpas-chat/src/gmpas_chat/page.py" = ["E501"]

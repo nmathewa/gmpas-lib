@@ -444,10 +444,6 @@ def test_the_baked_page_is_the_real_one(tmp_path):
     assert "<title>gmpas demo</title>" in out
     for url in (bake.DOCS_URL, bake.SOURCE_URL, bake.PYPI_URL):
         assert f'href="{url}"' in out
-    assert 'id="cfgKey"' not in out
-    # the local viewer keeps all of it
+    # the chat panel is the chat add-on's: neither page has it as written
+    assert 'id="cfgKey"' not in out and 'id="cfgKey"' not in PAGE
     assert "<title>gmpas view</title>" in PAGE and bake.DOCS_URL not in PAGE
-    assert 'id="cfgKey"' in PAGE
-    # inside a form, or every browser logs a warning about a stray password field
-    form = PAGE[PAGE.index('<form id="cfgForm"'):]
-    assert form.index('id="cfgKey"') < form.index("</form>")

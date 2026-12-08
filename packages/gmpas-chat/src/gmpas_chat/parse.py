@@ -164,10 +164,10 @@ class _Request:
 def read(text: str, meta: dict, current: str = "") -> dict:
     """{"script": the script when every content word was placed, else None;
     "settled": {"lines", "calls"} it did place; "leftover": the words it
-    could not, or why it stopped}."""
+    could not place; "why": why it stopped short, when it did}."""
     req = _Request(text, meta, current)
     out = {"script": None, "settled": {"lines": req.lines, "calls": req.calls},
-           "leftover": []}
+           "leftover": [], "why": ""}
     try:
         if PAST.search(text):
             raise HandOn("a past view: needs the history")
@@ -186,7 +186,7 @@ def read(text: str, meta: dict, current: str = "") -> dict:
             req.lines.clear()
             req.lines.update({"var": field, **rest})
     except HandOn as exc:
-        out["leftover"] = [str(exc)]
+        out["why"] = str(exc)
         return out
     out["leftover"] = [req.words[i] for i in req.free()]
     if not out["leftover"] and (req.lines or req.calls):

@@ -144,3 +144,23 @@ def test_gmpas_view_builds_its_pages_with_every_addon_missing(tmp_path, backgrou
         "print([s.slug for s in sources])\n")
     assert out.returncode == 0, out.stderr[-2000:]
     assert "['run', 'mesh']" in out.stdout
+
+
+def test_the_core_page_has_no_chat_and_slots_for_one():
+    from gmpas import viewer
+
+    assert "chat" not in viewer.PAGE.lower().replace("chat panel", "")
+    for slot in viewer._SLOTS.values():
+        assert viewer.PAGE.count(slot) == 1
+
+
+def test_the_chat_panel_is_spliced_in_only_when_the_addon_is_there(monkeypatch):
+    from gmpas import viewer
+
+    dressed = viewer._dressed(viewer.PAGE)
+    assert 'id="chatsec"' in dressed and "ADDON_BOOT.push(chatBoot)" in dressed
+    assert not any(slot in dressed for slot in viewer._SLOTS.values())
+    monkeypatch.setattr(viewer, "_page_addons", lambda: [])
+    bare = viewer._dressed(viewer.PAGE)
+    assert 'id="chatsec"' not in bare
+    assert not any(slot in bare for slot in viewer._SLOTS.values())

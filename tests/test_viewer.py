@@ -949,9 +949,10 @@ def test_text_responses_are_gzipped_only_for_a_client_that_asks(small_viewer):
     import threading
     import urllib.request
 
-    from gmpas.viewer import PAGE, _handler, bind
+    from gmpas.viewer import PAGE, _dressed, _handler, bind
 
     srv = bind(_handler(small_viewer, PAGE), 0)
+    page = _dressed(PAGE).encode()        # with the installed add-ons' panels
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{srv.server_address[1]}"
 
@@ -964,14 +965,14 @@ def test_text_responses_are_gzipped_only_for_a_client_that_asks(small_viewer):
     try:
         h, body = get("/", "gzip, deflate")
         assert h["Content-Encoding"] == "gzip" and int(h["Content-Length"]) == len(body)
-        assert gzip.decompress(body) == PAGE.encode()
+        assert gzip.decompress(body) == page
         assert "Accept-Encoding" in h["Vary"]
         h, meta = get("/api/meta", "gzip")
         assert h["Content-Encoding"] == "gzip" and gzip.decompress(meta).startswith(b"{")
 
         for accept in (None, "identity", "gzip;q=0"):
             h, body = get("/", accept)
-            assert h["Content-Encoding"] is None and body == PAGE.encode()
+            assert h["Content-Encoding"] is None and body == page
 
         frame = ("/api/frame?var=areaCell&time=0&level=0&extent=-20,30,-10,10"
                  "&cmap=viridis&nx=40&ny=20")

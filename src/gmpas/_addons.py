@@ -20,7 +20,7 @@ import importlib.util
 #: add-on -> (its package, the extra that installs it, what it is for)
 ADDONS = {
     "grid": ("gmpas_grid", "grid", "lat/lon netCDF and Zarr files"),
-    "chat": ("gmpas_chat", "chat", "the chat panel"),
+    "chat": ("gmpas_chat", "chat", "the chat panel and its routes"),
     "tools": ("gmpas_tools", "tools", "remap and the mesh preparation tools"),
 }
 
