@@ -77,6 +77,16 @@ def _basemap(mesh: MpasMesh, style: Style, extent, central_lon: float = 0.0,
     return fig, ax
 
 
+def _palettes(cmap) -> None:
+    """A palette named by the page's own names -- cmo.thermal, ferret.rnb2,
+    grads.rainbow -- is in matplotlib's registry only once gmpas has put it
+    there; the viewer does that as it starts, a figure drawn on its own here."""
+    if isinstance(cmap, str):
+        from . import palettes
+
+        palettes.register()
+
+
 def _limits(values: np.ndarray, vmin, vmax, symmetric: bool, robust: bool):
     finite = values[np.isfinite(values)]
     if finite.size == 0:
@@ -129,6 +139,7 @@ def cell_field(mesh: MpasMesh, values: np.ndarray, *, style: Style | None = None
 
     lo, hi = _limits(values, vmin, vmax, symmetric, robust)
     cmap = cmap or (CMAPS["anomaly"] if symmetric else CMAPS["sequential"])
+    _palettes(cmap)
 
     if should_raster(mesh, method):
         return _cell_field_raster(mesh, values, style, cmap, lo, hi, extent,
@@ -207,6 +218,7 @@ def edge_field(mesh: MpasMesh, values: np.ndarray, *, style: Style | None = None
 
     lo, hi = _limits(values, vmin, vmax, symmetric, robust)
     cmap = cmap or (CMAPS["anomaly"] if symmetric else CMAPS["sequential"])
+    _palettes(cmap)
 
     fig, ax = _basemap(mesh, style, extent, central_lon)
 

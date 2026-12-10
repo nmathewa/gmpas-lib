@@ -230,3 +230,17 @@ def test_an_unrelated_import_error_is_not_dressed_up(monkeypatch):
     monkeypatch.setattr(cli, "_info", broken)
     with pytest.raises(ImportError, match="thing"):
         cli.main(["info", "x.nc"])
+
+
+@pytest.mark.parametrize("cmap", ["cmo.thermal", "ferret.rnb2", "grads.rainbow"])
+def test_plot_takes_the_viewers_own_palettes(tmp_path, cmap):
+    """The page offers cmocean, Ferret and GrADS palettes; a figure drawn by
+    `gmpas plot` alone takes the same names."""
+    from conftest import write_mesh
+    from gmpas.cli import main
+
+    path = write_mesh(tmp_path / "m.nc", [(0.0, 0.0), (10.0, 0.0), (5.0, 5.0)])
+    out = tmp_path / "p.png"
+    assert main(["plot", str(path), "areaCell", "--cmap", cmap, "-o", str(out),
+                 "--cache-dir", str(tmp_path / "c")]) == 0
+    assert out.read_bytes()[:4] == b"\x89PNG"
