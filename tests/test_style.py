@@ -25,7 +25,7 @@ def test_an_explicit_box_passes_through(simple_mesh):
 
 def test_unknown_extent_lists_the_known_ones(simple_mesh):
     with pytest.raises(KeyError, match="mjo_basin"):
-        resolve_extent(simple_mesh, "atlantic")
+        resolve_extent(simple_mesh, "nowhere land")
 
 
 def test_malformed_box_is_rejected(simple_mesh):
@@ -69,3 +69,24 @@ def test_relative_paths_resolve_against_the_working_directory(monkeypatch, tmp_p
     monkeypatch.chdir(tmp_path)
 
     assert resolve_path("absent.nc") == tmp_path / "absent.nc"
+
+
+def test_a_place_the_gazetteer_knows_is_an_extent(simple_mesh):
+    from gmpas import places
+
+    assert resolve_extent(simple_mesh, "papua new guinea") == \
+        tuple(places.lookup("papua new guinea")[0][0])
+
+
+def test_a_box_may_be_written_as_text(simple_mesh):
+    assert resolve_extent(simple_mesh, "140, 160, -10, 5") == (140.0, 160.0, -10.0, 5.0)
+    assert resolve_extent(simple_mesh, "140 160 -10 5") == (140.0, 160.0, -10.0, 5.0)
+
+
+def test_an_unknown_extent_says_what_would_do(simple_mesh):
+    import pytest
+
+    with pytest.raises(KeyError, match="not a place gmpas knows"):
+        resolve_extent(simple_mesh, "nowhere land")
+    with pytest.raises(ValueError, match="extent box"):
+        resolve_extent(simple_mesh, "1, 2, 3")

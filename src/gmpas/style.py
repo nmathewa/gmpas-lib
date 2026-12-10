@@ -50,16 +50,33 @@ class Style:
 
 
 def resolve_extent(mesh, extent: str | tuple | None):
-    """Turn a named extent, an explicit box, or None into a lon/lat box."""
+    """Turn a named extent, an explicit box, or None into a lon/lat box.
+
+    A string is one of EXTENTS, a box written "west, east, south, north", or
+    a place in gmpas's gazetteer ("papua new guinea"), the most likely place
+    of that name -- the names the viewer's `view(region=...)` takes."""
     if extent is None or extent == "":
         return mesh.extent
     if isinstance(extent, str):
-        if extent not in EXTENTS:
-            raise KeyError(
-                f"unknown extent {extent!r}; known: {sorted(EXTENTS)} "
-                f"(or pass an explicit (lon_min, lon_max, lat_min, lat_max))"
-            )
-        return EXTENTS[extent]
+        if extent in EXTENTS:
+            return EXTENTS[extent]
+        parts = [p for p in extent.replace(",", " ").split() if p]
+        try:
+            numbers = [float(p) for p in parts]
+        except ValueError:
+            numbers = None
+        if numbers is not None:
+            extent = numbers                       # checked as a box below
+        else:
+            from . import places
+
+            found = places.lookup(extent)
+            if not found:
+                raise KeyError(
+                    f"unknown extent {extent!r}: not a place gmpas knows, nor one of "
+                    f"{sorted(EXTENTS)}; or give a box as 'west, east, south, north'"
+                )
+            return tuple(float(v) for v in found[0][0])
     box = tuple(float(v) for v in extent)
     if len(box) != 4:
         raise ValueError("extent box must be (lon_min, lon_max, lat_min, lat_max)")

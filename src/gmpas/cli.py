@@ -919,7 +919,9 @@ def build_parser() -> argparse.ArgumentParser:
                         "--sel nIsoLevels=3")
     o.add_argument("--method", default="auto", choices=["auto", "poly", "raster"])
     o.add_argument("--cmap", default="")
-    o.add_argument("--extent", default="", help="named region, or blank to fit the mesh")
+    o.add_argument("--extent", default="",
+                   help="a place ('papua new guinea'), a box 'west,east,south,north', "
+                        "or blank to fit the mesh")
     o.add_argument("--style", default="paper",
                    choices=["paper", "poster", "notebook", "mesh"])
     o.add_argument("--symmetric", action="store_true",
@@ -1289,8 +1291,10 @@ def main(argv=None) -> int:
         # but unreadable -- truncated mid-transfer, still being written by a
         # running model, no permission on a shared scratch directory -- is
         # exactly as much a user's problem to fix and as little a bug, and it
-        # used to come out as a netCDF traceback.
-        print(f"gmpas: {exc}", file=sys.stderr)
+        # used to come out as a netCDF traceback. A KeyError's own str() wraps
+        # its message in quotes; the message is what is said.
+        said = exc.args[0] if isinstance(exc, KeyError) and exc.args else exc
+        print(f"gmpas: {said}", file=sys.stderr)
         return 1
     except (ImportError, AttributeError) as exc:
         # an add-on that is not installed: say which extra brings it
