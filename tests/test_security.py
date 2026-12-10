@@ -57,13 +57,15 @@ def test_without_the_token_nothing_is_served(server):
 def test_the_printed_address_trades_its_token_for_a_cookie(server):
     status, headers, _ = _get(server, f"/?token={TOKEN}")
     assert status == 302 and headers["Location"] == "/"
+    from gmpas.viewer import _cookie_name
+
     cookie = headers["Set-Cookie"]
-    assert cookie.startswith(f"gmpas_{server}={TOKEN};")
+    assert cookie.startswith(f"{_cookie_name(TOKEN)}={TOKEN};")
     assert "HttpOnly" in cookie and "SameSite=Strict" in cookie
     jar = cookie.split(";", 1)[0]
     status, _, body = _get(server, "/api/meta", cookie=jar)
     assert status == 200 and b'"variables"' in body
-    status, _, _ = _get(server, "/api/meta", cookie=f"gmpas_{server}=wrong")
+    status, _, _ = _get(server, "/api/meta", cookie=f"{_cookie_name(TOKEN)}=wrong")
     assert status == 403
 
 
@@ -169,3 +171,112 @@ def test_a_mesh_cache_that_is_a_symlink_or_truncated_is_built_again(tmp_path):
         assert list(elsewhere.iterdir()) == []              # nothing written through it
     finally:
         del os.environ["GMPAS_CACHE_DIR"]
+
+
+def _jar(port):
+    _, headers, _ = _get(port, f"/?token={TOKEN}")
+    return headers["Set-Cookie"].split(";", 1)[0]
+
+
+def test_another_apps_cookies_do_not_lock_the_owner_out(server):
+    """The standard parser stops at the first cookie it cannot read; one set
+    by any other local app hid gmpas's and locked its owner out."""
+    jar = _jar(server)
+    for other in ('prefs={"theme":"dark"}', "a b=c d", 'x="unclosed', "lone", "back=\\"):
+        status, _, _ = _get(server, "/api/meta", cookie=f"{other}; {jar}")
+        assert status == 200, other
+
+
+def test_the_cookie_is_named_for_the_token_not_the_port():
+    """Two servers behind tunnels may share a port number: a cookie named by
+    the port let the second overwrite the first's."""
+    from gmpas.viewer import _cookie_name
+
+    assert _cookie_name("a") != _cookie_name("b")
+    assert _cookie_name("a") == _cookie_name("a")
+    assert "8765" not in _cookie_name("a")
+
+
+def test_a_request_from_another_port_of_this_machine_is_refused(server):
+    jar = _jar(server)
+    con = http.client.HTTPConnection("127.0.0.1", server, timeout=10)
+    con.request("GET", "/api/meta", headers={"Cookie": jar,
+                                              "Origin": "http://127.0.0.1:1"})
+    assert con.getresponse().status == 403
+    con.close()
+
+
+def test_a_request_that_dribbles_in_is_cut_off(server, monkeypatch):
+    import socket
+    import time
+
+    from gmpas import viewer
+
+    monkeypatch.setattr(viewer.PageHandler, "request_deadline", 1.0)
+    s = socket.create_connection(("127.0.0.1", server))
+    s.sendall(b"GET /api/meta HTTP/1.1\r\n")
+    t0 = time.monotonic()
+    closed = False
+    for _ in range(30):
+        time.sleep(0.2)
+        try:
+            s.sendall(b"X-Slow: 1\r\n")
+            if s.recv(1, socket.MSG_DONTWAIT) == b"":
+                closed = True
+                break
+        except BlockingIOError:
+            continue
+        except OSError:
+            closed = True
+            break
+    s.close()
+    assert closed and time.monotonic() - t0 < 5
+
+
+def test_a_client_that_leaves_is_not_a_traceback(capsys):
+    from gmpas.viewer import _Server
+
+    srv = _Server.__new__(_Server)
+    try:
+        raise BrokenPipeError
+    except BrokenPipeError:
+        srv.handle_error(None, ("127.0.0.1", 1))
+    assert capsys.readouterr().err == ""
+
+
+def test_bad_requests_are_400_in_plain_words(server):
+    jar = _jar(server)
+    status, _, body = _get(server, "/api/frame?var=areaCell&time=99999&level=0"
+                                   "&extent=0,10,0,5", cookie=jar)
+    assert status == 400 and b"outside" in body and b"IndexError" not in body
+    status, _, _ = _get(server, "/api/frame?var=areaCell&time=0&level=0"
+                                "&extent=0,10,0,5&compress=99", cookie=jar)
+    assert status == 200
+
+
+def test_the_banner_says_to_keep_the_address_private():
+    from gmpas.viewer import reach_lines
+
+    assert any("access token" in line for line in reach_lines("127.0.0.1", 8765, "t"))
+
+
+def test_a_shrunken_planted_cache_is_built_again(tmp_path, monkeypatch):
+    """Arrays and meta.json cut to match one another still disagree with the
+    mesh file's own header."""
+    import json
+
+    from gmpas.mesh import CACHED_ARRAYS, MpasMesh, cache_path
+
+    monkeypatch.setenv("GMPAS_CACHE_DIR", str(tmp_path / "cache"))
+    path = write_mesh(tmp_path / "m.nc", [(0.0, 0.0), (10.0, 0.0), (5.0, 5.0)])
+    MpasMesh.load(path)
+    cache = cache_path(path)
+    meta = json.loads((cache / "meta.json").read_text())
+    for name in CACHED_ARRAYS:
+        arr = np.array(np.load(cache / f"{name}.npy"))
+        np.save(tmp_path / "x.npy", arr[:1])
+        import os
+        os.replace(tmp_path / "x.npy", cache / f"{name}.npy")
+    meta.update(n_cells=1, n_edges=1)
+    (cache / "meta.json").write_text(json.dumps(meta))
+    assert MpasMesh.load(path).lon_cell.shape == (3,)
