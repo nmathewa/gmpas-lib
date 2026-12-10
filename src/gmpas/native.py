@@ -303,6 +303,16 @@ def section_cells(mesh, p0, p1) -> Section:
     return Section(cells=cells, x0=x0, x1=x1, lon=lon, lat=lat, length=length)
 
 
+#: units that say a 1-D array on a level dimension is where the levels are
+_LEVEL_UNITS = {"pa", "pascal", "pascals", "hpa", "mb", "mbar", "millibar", "m", "km",
+                "meter", "meters", "metre", "metres"}
+
+
+def _is_level_coordinate(name: str, v) -> bool:
+    units = str(v.attrs.get("units", "")).strip().lower()
+    return units in _LEVEL_UNITS or name.lower().endswith("levels")
+
+
 def _vertical_axis(series, var: str, step: int, levdim: str, n: int, cells):
     """The vertical coordinate of a section, as the file states it.
 
@@ -311,16 +321,9 @@ def _vertical_axis(series, var: str, step: int, levdim: str, n: int, cells):
     """
     with series._lock:
         src = series._dataset(series.steps[step][0])
-        # a 1-D variable on the level dimension, e.g. t_iso_levels on nIsoLevelsT
-        for name, v in src.variables.items():
-            if v.dims == (levdim,) and name != levdim and np.issubdtype(v.dtype, np.number):
-                units = str(v.attrs.get("units", ""))
-                values = np.asarray(v.values, dtype=np.float64)
-                if units.lower() in ("pa", "pascal", "pascals"):
-                    values, units = values / 100.0, "hPa"
-                bounds = _bounds(values)
-                down = units.lower() in ("hpa", "mb", "mbar", "millibar")
-                return name, units, values, bounds, down
+        # model levels: their heights, from zgrid, before any 1-D array -- an
+        # MPAS history or init file also holds rdzw, fzm, fzp and dzu on
+        # nVertLevels, which are layer factors, not where the levels are
         if levdim == "nVertLevels" and "zgrid" in src.variables \
                 and src["zgrid"].dims[-1] == "nVertLevelsP1":
             z = src["zgrid"]
@@ -329,6 +332,18 @@ def _vertical_axis(series, var: str, step: int, levdim: str, n: int, cells):
                             dtype=np.float64)                      # (n+1, ncells)
             centres = 0.5 * (zc[:-1] + zc[1:]).mean(axis=1)
             return "height", "m", centres, zc, False
+        # a 1-D coordinate on the level dimension, e.g. t_iso_levels on
+        # nIsoLevelsT: one in pressure or height, or named as levels
+        for name, v in src.variables.items():
+            if v.dims == (levdim,) and name != levdim \
+                    and np.issubdtype(v.dtype, np.number) and _is_level_coordinate(name, v):
+                units = str(v.attrs.get("units", ""))
+                values = np.asarray(v.values, dtype=np.float64)
+                if units.lower() in ("pa", "pascal", "pascals"):
+                    values, units = values / 100.0, "hPa"
+                bounds = _bounds(values)
+                down = units.lower() in ("hpa", "mb", "mbar", "millibar")
+                return name, units, values, bounds, down
     idx = np.arange(n, dtype=np.float64)
     name = "model level" if levdim.startswith("nVertLevels") else f"{levdim} index"
     return name, "index", idx, _bounds(idx), False

@@ -402,3 +402,52 @@ def test_the_profile_travels_over_http(sec_run, tmp_path):
     finally:
         srv.shutdown()
         viewer.close()
+
+
+def test_a_section_of_model_levels_is_drawn_against_zgrid_not_a_layer_factor(tmp_path):
+    """An MPAS init or history file holds rdzw, fzm, fzp and dzu on
+    nVertLevels beside zgrid; those are layer factors, and a section once took
+    rdzw for its vertical axis."""
+    from conftest import write_mesh
+    from gmpas.native import _vertical_axis
+    from gmpas.series import Series
+
+    path = tmp_path / "history.2012-02-01_00.00.00.nc"
+    write_mesh(path, [(0.0, 0.0), (10.0, 0.0)])
+    with xr.open_dataset(path) as ds:
+        full = ds.load()
+    full["rdzw"] = (("nVertLevels",), np.array([0.01, 0.005, 0.0025]), {"units": ""})
+    full["zgrid"] = (("nCells", "nVertLevelsP1"),
+                     np.array([[0.0, 100.0, 300.0, 700.0]] * 2))
+    full["theta"] = (("Time", "nCells", "nVertLevels"), np.ones((1, 2, 3)))
+    full.to_netcdf(path, mode="w")
+    s = Series(tmp_path)
+    try:
+        name, units, centres, _, down = _vertical_axis(s, "theta", 0, "nVertLevels", 3,
+                                                       np.array([0, 1]))
+    finally:
+        s.close()
+    assert (name, units, down) == ("height", "m", False)
+    np.testing.assert_allclose(centres, [50.0, 200.0, 500.0])
+
+
+def test_a_layer_factor_alone_is_not_a_coordinate(tmp_path):
+    """With no zgrid and only rdzw on the levels, the axis is the level number."""
+    from conftest import write_mesh
+    from gmpas.native import _vertical_axis
+    from gmpas.series import Series
+
+    path = tmp_path / "history.2012-02-01_00.00.00.nc"
+    write_mesh(path, [(0.0, 0.0), (10.0, 0.0)])
+    with xr.open_dataset(path) as ds:
+        full = ds.load()
+    full["rdzw"] = (("nVertLevels",), np.array([0.01, 0.005, 0.0025]), {"units": ""})
+    full["theta"] = (("Time", "nCells", "nVertLevels"), np.ones((1, 2, 3)))
+    full.to_netcdf(path, mode="w")
+    s = Series(tmp_path)
+    try:
+        name, units, _, _, _ = _vertical_axis(s, "theta", 0, "nVertLevels", 3,
+                                              np.array([0, 1]))
+    finally:
+        s.close()
+    assert (name, units) == ("model level", "index")
