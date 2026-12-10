@@ -19,12 +19,14 @@ import errno
 import functools
 import getpass
 import gzip
+import hmac
 import io
 import ipaddress
 import json
 import math
 import os
 import re
+import secrets
 import socket
 import sys
 import threading
@@ -34,7 +36,7 @@ from collections import OrderedDict
 from contextlib import nullcontext as _nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, parse_qsl, urlencode, urlparse
 
 import numpy as np
 
@@ -488,12 +490,34 @@ def _overlay(extent, nx: int, ny: int, crs=None) -> bytes:
 #: 3000 steps at the browser's 1680x980 are 4.6 GB. Above this many bytes the
 #: page asks first and the terminal says what is being built (#78).
 GIF_WARN_BYTES = 1 << 30
+#: ...and one that would hold more than this is refused outright: the page
+#: asks before 1 GB, but anything that can reach the port can ask for more
+GIF_MAX_BYTES = 8 << 30
+
+#: a frame bigger than this many pixels is built at most BIG_FRAMES at a time:
+#: one 8192x8192 frame holds ~3 GB while it is built, and the server gives
+#: every request its own thread. The page's own frames are ~1.6 Mpx.
+BIG_FRAME_PX = 4_000_000
+BIG_FRAMES = 2
+_big_frames = threading.BoundedSemaphore(BIG_FRAMES)
+
+
+def _frame_slot(nx, ny):
+    """A context that waits for a turn when (nx, ny) is a big frame."""
+    if nx and ny and int(nx) * int(ny) > BIG_FRAME_PX:
+        return _big_frames
+    return _nullcontext()
 
 
 def _say_big_gif(frames: int, nx: int, ny: int) -> None:
     """One line before a GIF that will hold a lot of memory, so a server
     killed on a memory-capped node shows what it was doing."""
     held = frames * nx * ny
+    if held > GIF_MAX_BYTES:
+        raise ValueError(
+            f"an animation of {frames:,} frames at {nx}x{ny} would hold about "
+            f"{held / 2**30:.1f} GB in memory; the most is {GIF_MAX_BYTES / 2**30:.0f} GB. "
+            f"Export a smaller window, or open fewer steps")
     if held > GIF_WARN_BYTES:
         print(f"gmpas: building an animation of {frames:,} frames at {nx}x{ny}, "
               f"which holds about {held / 2**30:.1f} GB in memory until it is "
@@ -1428,8 +1452,59 @@ class PageHandler(BaseHTTPRequestHandler):
     instead of being repeated identically in each.
     """
 
+    #: an idle connection is let go: each holds a thread and a socket
+    timeout = 60
+
     def log_message(self, *a):              # keep the console quiet
         pass
+
+    def end_headers(self):
+        # on every response: the page is never framed by another site, a
+        # type is never sniffed, and the address -- which may carry the
+        # access token -- is never sent on as a Referer
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+        self.send_header("Referrer-Policy", "no-referrer")
+        super().end_headers()
+
+    def _token_ok(self) -> bool:
+        """Whether this request carries the server's access token, as the
+        cookie the first visit set or as ?token= on that first visit itself
+        (answered with the cookie and a redirect to the same page without it).
+        A server bound without a token (`bind(..., token=None)`) lets all in."""
+        token = getattr(self.server, "gmpas_token", None)
+        if not token:
+            return True
+        name = f"gmpas_{self.server.server_address[1]}"
+        from http.cookies import SimpleCookie
+
+        jar = SimpleCookie()
+        try:
+            jar.load(self.headers.get("Cookie", ""))
+        except Exception:                                # noqa: BLE001
+            jar = SimpleCookie()
+        if name in jar and hmac.compare_digest(jar[name].value, token):
+            return True
+        url = urlparse(self.path)
+        given = parse_qs(url.query).get("token", [""])[0]
+        if given and hmac.compare_digest(given, token):
+            rest = urlencode([(k, v) for k, v in parse_qsl(url.query, keep_blank_values=True)
+                              if k != "token"])
+            self.send_response(302)
+            self.send_header("Set-Cookie", f"{name}={token}; Path=/; HttpOnly; "
+                                           f"SameSite=Strict")
+            self.send_header("Location", url.path + (f"?{rest}" if rest else ""))
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return False
+        body = (b"This gmpas server needs its access link. Open the address gmpas "
+                b"printed when it started -- it ends in ?token=...\n")
+        self.send_response(403)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+        return False
 
     def parse_request(self):
         """Refuse what another web site makes a browser send here. A page
@@ -1443,7 +1518,7 @@ class PageHandler(BaseHTTPRequestHandler):
         if why:
             self.send_error(403, why)
             return False
-        return True
+        return self._token_ok()
 
     def _send(self, body: bytes, ctype: str, status: int = 200):
         compress = _gzip_wanted(self.headers.get("Accept-Encoding", ""), ctype, len(body))
@@ -1923,18 +1998,20 @@ def _handler(viewer: Viewer, html: str = ""):
                         colours["colour"] = q["colour"]
                     if q.get("proj"):
                         colours["proj"] = _proj_params(q, viewer)
-                    png, lo, hi = viewer.frame(
-                        q["var"], int(q.get("time", 0)), int(q.get("level", 0)),
-                        extent, q.get("cmap", "viridis"),
-                        float(q["vmin"]) if q.get("vmin") else None,
-                        float(q["vmax"]) if q.get("vmax") else None,
-                        _px(q, "nx"),
-                        _px(q, "ny"),
-                        int(q.get("compress", 1)),
-                        **colours,
-                    )
+                    with _frame_slot(_px(q, "nx"), _px(q, "ny")):
+                        png, lo, hi = viewer.frame(
+                            q["var"], int(q.get("time", 0)), int(q.get("level", 0)),
+                            extent, q.get("cmap", "viridis"),
+                            float(q["vmin"]) if q.get("vmin") else None,
+                            float(q["vmax"]) if q.get("vmax") else None,
+                            _px(q, "nx"),
+                            _px(q, "ny"),
+                            int(q.get("compress", 1)),
+                            **colours,
+                        )
                     self.send_response(200)
                     self.send_header("Content-Type", "image/png")
+                    self.send_header("Cache-Control", "no-store")
                     self.send_header("X-Range", f"{lo},{hi}")
                     if colours["meta"].get("data_range"):
                         dlo, dhi = colours["meta"]["data_range"]
@@ -1985,49 +2062,51 @@ def _handler(viewer: Viewer, html: str = ""):
                             extent, *size, proj=_proj_params(q, viewer)), "image/png")
                     return self._send(viewer.overlay(extent, *size), "image/png")
                 if url.path.startswith("/api/export/"):
-                    kind = url.path.rsplit("/", 1)[-1]
-                    extent = [float(v) for v in q["extent"].split(",")]
-                    var, lvl = q["var"], int(q.get("level", 0))
-                    step = int(q.get("time", 0))
-                    vmin = float(q["vmin"]) if q.get("vmin") else None
-                    vmax = float(q["vmax"]) if q.get("vmax") else None
-                    stem = f"{var}_{viewer.series.labels[step]}".replace(" ", "_") \
-                                                                .replace(":", "")
-                    if kind == "figure":
-                        body, ctype, name = (
-                            viewer.figure(var, step, lvl, extent,
-                                          q.get("cmap", "viridis"), vmin, vmax,
-                                          q.get("style", "paper"), **_plot_extras(q)),
-                            "image/png", f"{stem}.png")
-                    elif kind == "gif":
-                        body, ctype, name = (
-                            viewer.gif(var, lvl, extent, q.get("cmap", "viridis"),
-                                       vmin, vmax,
-                                       _px(q, "nx"),
-                                       _px(q, "ny"),
-                                       int(q.get("fps", 8)), **_plot_extras(q)),
-                            "image/gif", f"{var}_animation.gif")
-                    elif kind == "netcdf":
-                        body, ctype, name = (
-                            viewer.netcdf(var, step, lvl, extent,
-                                          _px(q, "nx"),
-                                          _px(q, "ny"),
-                                          **_plot_extras(q)),
-                            "application/x-netcdf", f"{stem}.nc")
-                    else:
-                        return self.send_error(404)
-                    # name is built from `var`, a raw query parameter -- strip
-                    # control characters (the CRLF-injection sink) and quotes
-                    # (which would otherwise close the filename="..." early
-                    # and let extra Content-Disposition parameters follow)
-                    safe_name = _safe_header_value(name).replace('"', "")
-                    self.send_response(200)
-                    self.send_header("Content-Type", ctype)
-                    self.send_header("Content-Disposition",
-                                     f'attachment; filename="{safe_name}"')
-                    self.send_header("Content-Length", str(len(body)))
-                    self.end_headers()
-                    return self.wfile.write(body)
+                    with _big_frames:          # a figure, a GIF or a grid: one of the big ones
+                        kind = url.path.rsplit("/", 1)[-1]
+                        extent = [float(v) for v in q["extent"].split(",")]
+                        var, lvl = q["var"], int(q.get("level", 0))
+                        step = int(q.get("time", 0))
+                        vmin = float(q["vmin"]) if q.get("vmin") else None
+                        vmax = float(q["vmax"]) if q.get("vmax") else None
+                        stem = f"{var}_{viewer.series.labels[step]}".replace(" ", "_") \
+                                                                    .replace(":", "")
+                        if kind == "figure":
+                            body, ctype, name = (
+                                viewer.figure(var, step, lvl, extent,
+                                              q.get("cmap", "viridis"), vmin, vmax,
+                                              q.get("style", "paper"), **_plot_extras(q)),
+                                "image/png", f"{stem}.png")
+                        elif kind == "gif":
+                            body, ctype, name = (
+                                viewer.gif(var, lvl, extent, q.get("cmap", "viridis"),
+                                           vmin, vmax,
+                                           _px(q, "nx"),
+                                           _px(q, "ny"),
+                                           int(q.get("fps", 8)), **_plot_extras(q)),
+                                "image/gif", f"{var}_animation.gif")
+                        elif kind == "netcdf":
+                            body, ctype, name = (
+                                viewer.netcdf(var, step, lvl, extent,
+                                              _px(q, "nx"),
+                                              _px(q, "ny"),
+                                              **_plot_extras(q)),
+                                "application/x-netcdf", f"{stem}.nc")
+                        else:
+                            return self.send_error(404)
+                        # name is built from `var`, a raw query parameter -- strip
+                        # control characters (the CRLF-injection sink) and quotes
+                        # (which would otherwise close the filename="..." early
+                        # and let extra Content-Disposition parameters follow)
+                        safe_name = _safe_header_value(name).replace('"', "")
+                        self.send_response(200)
+                        self.send_header("Content-Type", ctype)
+                        self.send_header("Content-Disposition",
+                                         f'attachment; filename="{safe_name}"')
+                        self.send_header("Cache-Control", "no-store")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        return self.wfile.write(body)
                 if url.path == "/api/projview" and \
                         getattr(viewer, "supports_projection", False):
                     name = q.get("proj", "auto")
@@ -2191,7 +2270,7 @@ def submit_host() -> str:
     return "<login-node>"
 
 
-def reach_lines(host: str, port: int) -> list[str]:
+def reach_lines(host: str, port: int, token: str | None = None) -> list[str]:
     """How to actually open this server, as lines ready to print.
 
     The tunnel command is the whole point of this banner: on anything but a
@@ -2207,6 +2286,8 @@ def reach_lines(host: str, port: int) -> list[str]:
     telling the reader to go via "<login-node>" would send them hopping
     through the box they are already on.
     """
+    # the address carries the server's access token, when it has one
+    q = f"/?token={token}" if token else ""
     target = ssh_target()
     node = socket.gethostname()
     user = getpass.getuser()
@@ -2228,10 +2309,10 @@ def reach_lines(host: str, port: int) -> list[str]:
             ]
         return [
             f"listening on 127.0.0.1:{port} — this machine only",
-            f"  on this machine:  http://127.0.0.1:{port}",
+            f"  on this machine:  http://127.0.0.1:{port}{q}",
             "  from another machine, forward the port first — run this THERE:",
             f"      ssh -N -L {port}:localhost:{port} {user}@{target}",
-            f"    then open       http://localhost:{port}",
+            f"    then open       http://localhost:{port}{q}",
             "  (an HPC compute node is different: a tunnel lands on the login"
             " node and will not reach here, so restart with --host 0.0.0.0)",
         ]
@@ -2242,14 +2323,14 @@ def reach_lines(host: str, port: int) -> list[str]:
             f"listening on {host}:{port} — reachable as {node}:{port}",
             "  from your own machine, run this THERE:",
             f"      ssh -N -L {port}:{node}:{port} {user}@{submit_host()}",
-            f"    then open       http://localhost:{port}",
+            f"    then open       http://localhost:{port}{q}",
         ]
 
     return [
         f"listening on {host}:{port} — reachable as {target}:{port}",
         "  from your own machine, run this THERE:",
         f"      ssh -N -L {port}:localhost:{port} {user}@{target}",
-        f"    then open       http://localhost:{port}",
+        f"    then open       http://localhost:{port}{q}",
     ]
 
 
@@ -2368,9 +2449,14 @@ def open_in_browser(url: str, delay: float = 0.5) -> threading.Timer | None:
     return timer
 
 
+def new_token() -> str:
+    """An access token for one server: what the printed address carries."""
+    return secrets.token_urlsafe(24)
+
+
 def bind(handler, port: int, host: str = "127.0.0.1",
          attempts: int = PORT_ATTEMPTS,
-         strict: bool = False) -> ThreadingHTTPServer:
+         strict: bool = False, token: str | None = None) -> ThreadingHTTPServer:
     """Bind to `port`, or -- unless `strict` -- the next free one after it.
 
     `strict` matters for tunnelling. Somebody who passed an explicit port did
@@ -2378,6 +2464,14 @@ def bind(handler, port: int, host: str = "127.0.0.1",
     somewhere else leaves them staring at a browser that will never load. So
     an explicit port fails loudly, and only the default wanders.
     """
+    server = _bind(handler, port, host, attempts, strict)
+    # every request must then carry it (PageHandler._token_ok): another user
+    # on a shared login node can reach 127.0.0.1 too
+    server.gmpas_token = token
+    return server
+
+
+def _bind(handler, port, host, attempts, strict) -> ThreadingHTTPServer:
     last = None
     for candidate in range(port, port + (1 if strict else attempts)):
         try:
@@ -2396,7 +2490,7 @@ def bind(handler, port: int, host: str = "127.0.0.1",
 
 
 def serve(data_path, mesh_path="", port=8765, nx=1200, ny=700, open_browser=False,
-          host="127.0.0.1", strict_port=False):
+          host="127.0.0.1", strict_port=False, token=True):
     """Start the viewer and block until interrupted.
 
     `host` defaults to loopback, which is right on a laptop and wrong on a
@@ -2406,9 +2500,14 @@ def serve(data_path, mesh_path="", port=8765, nx=1200, ny=700, open_browser=Fals
 
     `open_browser` is off by default: see `open_in_browser` for why launching
     one unasked is the wrong default where gmpas actually runs.
+
+    `token`: True (the default) makes a random access token that every
+    request must carry -- the printed address does -- since other users of a
+    shared node reach 127.0.0.1 too; a string uses that one; False, none.
     """
     viewer = Viewer(data_path, mesh_path, nx=nx, ny=ny)
-    server = bind(_handler(viewer), port, host=host, strict=strict_port)
+    token = new_token() if token is True else (token or None)
+    server = bind(_handler(viewer), port, host=host, strict=strict_port, token=token)
     port = server.server_address[1]
 
     cells = viewer.mesh.n_cells
@@ -2417,14 +2516,14 @@ def serve(data_path, mesh_path="", port=8765, nx=1200, ny=700, open_browser=Fals
           f"{viewer.series.n_files} file(s), "
           f"{len(viewer.plottable_cell_vars())} plottable fields")
 
-    for line in reach_lines(host, port):
+    for line in reach_lines(host, port, token):
         print(line)
     print("ctrl-c to stop")
     # see the note in dashboard.serve: a redirected log stayed empty otherwise
     sys.stdout.flush()
 
     if open_browser:
-        open_in_browser(f"http://127.0.0.1:{port}")
+        open_in_browser(f"http://127.0.0.1:{port}" + (f"/?token={token}" if token else ""))
     try:
         server.serve_forever()
     except KeyboardInterrupt:

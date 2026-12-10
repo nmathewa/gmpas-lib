@@ -30,7 +30,17 @@ import numpy as np
 
 from ..cache import BuildCache
 from ..mesh import MpasMesh
-from ..viewer import PageHandler, ViewIndex, _overlay, _png, _px, bind, ramp, reach_lines
+from ..viewer import (
+    PageHandler,
+    ViewIndex,
+    _overlay,
+    _png,
+    _px,
+    bind,
+    new_token,
+    ramp,
+    reach_lines,
+)
 from .layout import page
 
 #: the one colormap this section uses. Sequential and perceptually uniform,
@@ -203,15 +213,16 @@ def _handler(viewer: MeshViewer, html: str):
 
 def serve(mesh_path, port: int = 8765, nx: int = 1200, ny: int = 700,
           host: str = "127.0.0.1",
-          strict_port: bool = False):
+          strict_port: bool = False, token=True):
     """Start the mesh viewer and block until interrupted.
 
     Same tunnelling rules as `gmpas view`: loopback is right on a laptop and
     wrong on a compute node, where an SSH tunnel lands on the login node.
     """
     viewer = MeshViewer(mesh_path, nx=nx, ny=ny)
+    token = new_token() if token is True else (token or None)
     server = bind(_handler(viewer, page(f"gmpas prep view · {viewer.mesh.path.name}")),
-                  port, host=host, strict=strict_port)
+                  port, host=host, strict=strict_port, token=token)
     port = server.server_address[1]
 
     width = viewer.values("cell_width_km")
@@ -223,7 +234,7 @@ def serve(mesh_path, port: int = 8765, nx: int = 1200, ny: int = 700,
     # "<login-node>" for the reader to substitute, and could not tell a login
     # node from a compute node. The shared one reads the scheduler's own
     # environment and prints a command with nothing left to fill in.
-    for line in reach_lines(host, port):
+    for line in reach_lines(host, port, token):
         print(line)
     print("ctrl-c to stop")
     sys.stdout.flush()

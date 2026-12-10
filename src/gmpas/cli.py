@@ -641,7 +641,8 @@ def _dashboard(args, data_path=None, mesh_path="", hfun_path="") -> int:
     # at nothing and looking, from the browser, exactly like a dead server.
     serve(sources, port=DEFAULT_PORT if args.port is None else args.port,
           host=args.host, open_browser=args.browser,
-          strict_port=args.port is not None, banner=banner)
+          strict_port=args.port is not None, banner=banner,
+          token=not getattr(args, "no_token", False))
     return 0
 
 
@@ -717,7 +718,8 @@ def _generic_view(args) -> int:
     serve([source], port=DEFAULT_PORT if args.port is None else args.port,
           host=args.host, open_browser=args.browser,
           strict_port=args.port is not None,          # see the note in _dashboard
-          banner=f"gmpas view · lat/lon grid · {gv.title}")
+          banner=f"gmpas view · lat/lon grid · {gv.title}",
+          token=not getattr(args, "no_token", False))
     return 0
 
 
@@ -891,6 +893,12 @@ def build_parser() -> argparse.ArgumentParser:
                              "usually lands in a terminal browser)")
         sp.add_argument("--no-browser", action="store_true",
                         help=argparse.SUPPRESS)
+        sp.add_argument("--no-token", action="store_true",
+                        help="serve without an access token. By default the "
+                             "printed address carries one that every request "
+                             "needs, since other users of a shared node can "
+                             "reach the same port; drop it only behind access "
+                             "control of your own")
 
     def common(sp):
         # nargs="+" so an unquoted glob works too: the shell expands it into

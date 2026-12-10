@@ -117,7 +117,7 @@ def router(sources: list[Source]):
 
 def serve(sources: list[Source], port: int = 8765, host: str = "127.0.0.1",
           open_browser: bool = False, strict_port: bool = False,
-          banner: str = ""):
+          banner: str = "", token=True):
     """Start one server carrying every source, and block until interrupted.
 
     `open_browser` is off by default: see `viewer.open_in_browser` for why
@@ -125,9 +125,11 @@ def serve(sources: list[Source], port: int = 8765, host: str = "127.0.0.1",
     """
     import sys
 
-    from .viewer import bind, open_in_browser, reach_lines
+    from .viewer import bind, new_token, open_in_browser, reach_lines
 
-    server = bind(router(sources), port, host=host, strict=strict_port)
+    # an access token every request must carry (see viewer.serve)
+    token = new_token() if token is True else (token or None)
+    server = bind(router(sources), port, host=host, strict=strict_port, token=token)
     port = server.server_address[1]
 
     if banner:
@@ -136,7 +138,7 @@ def serve(sources: list[Source], port: int = 8765, host: str = "127.0.0.1",
     for s in sources:
         print(f"  /{s.slug:<5} {s.label} — {s.detail}")
 
-    for line in reach_lines(host, port):
+    for line in reach_lines(host, port, token):
         print(line)
     print("ctrl-c to stop")
     # stdout is block-buffered whenever it is not a terminal, so the usual
@@ -145,7 +147,7 @@ def serve(sources: list[Source], port: int = 8765, host: str = "127.0.0.1",
     sys.stdout.flush()
 
     if open_browser:
-        open_in_browser(f"http://127.0.0.1:{port}")
+        open_in_browser(f"http://127.0.0.1:{port}" + (f"/?token={token}" if token else ""))
     try:
         server.serve_forever()
     except KeyboardInterrupt:
