@@ -2712,6 +2712,9 @@ input[type=range]{width:100%;accent-color:var(--accent)}
        padding:12px;min-height:0;overflow:hidden}
 #frame{display:grid;grid-template-columns:auto auto;grid-template-rows:auto auto}
 #plotimg{display:none;max-width:100%;max-height:100%;background:#fff;border-radius:4px}
+/* a plot kind chosen but not drawn yet -- a Hovmöller waiting for "compute",
+   a section for its path -- has no image: show nothing, not a broken one */
+#plotimg:not([src]),#plotimg[src=""]{visibility:hidden}
 /* over a figure the message sits in the top corner: centred it covered the
    title, and at the bottom the x axis */
 #stage.plotting #msg{top:6px;left:auto;right:10px;transform:none}

@@ -59,3 +59,21 @@ def test_a_long_expression_is_refused_before_it_is_matched():
     with pytest.raises(KeyError, match="at most"):
         derive.parse("1" * 20000 + "." + "1" * 20000 + "x", ["t"])
     assert time.perf_counter() - started < 0.1
+
+
+def test_an_unknown_name_is_said_with_the_names_there_are():
+    import pytest
+
+    from gmpas import derive
+
+    names = ["t2m", "mslp", "u10", "v10"]
+    with pytest.raises(KeyError) as err:
+        derive.parse("t2 - 273.15", names)
+    said = err.value.args[0]
+    assert "'t2' is not a variable" in said and "did you mean t2m?" in said
+    assert "Its fields: mslp, t2m, u10, v10" in said
+    big = [f"f{i:03d}" for i in range(50)]
+    with pytest.raises(KeyError) as err:
+        derive.parse("nothing", big)
+    assert "Its 50 fields include: f000," in err.value.args[0]
+    assert err.value.args[0].endswith(", ...")

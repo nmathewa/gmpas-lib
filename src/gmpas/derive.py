@@ -108,6 +108,30 @@ def parse(expr: str, names: Iterable[str]) -> tuple:
         raise KeyError(f"{expr[:40]!r}...: nested too deeply to read") from None
 
 
+#: past this many fields, an unknown name lists the closest and this many more
+LIST_FIELDS = 20
+
+
+def unknown(token: str, names: Iterable[str]) -> str:
+    """A name that is not a field, said with the names that are: the closest
+    ones first, then the file's fields -- all of them for a small file, the
+    first LIST_FIELDS and a count for a big one."""
+    import difflib
+
+    names = sorted(set(names), key=str.lower)
+    lower = {n.lower(): n for n in names}
+    close = [lower[m] for m in difflib.get_close_matches(token.lower(), list(lower),
+                                                        n=3, cutoff=0.6)]
+    out = f"{token!r} is not a variable in this file"
+    out += f"; did you mean {' or '.join(close)}?" if close else "."
+    if not names:
+        return out
+    if len(names) <= LIST_FIELDS:
+        return out + f" Its fields: {', '.join(names)}"
+    shown = ", ".join(names[:LIST_FIELDS])
+    return out + f" Its {len(names)} fields include: {shown}, ..."
+
+
 def _parse(expr: str, names: Iterable[str]) -> tuple:
     # the patterns backtrack on a long run of digits, and the expression
     # comes from a request: past this it is refused before it is matched
@@ -120,7 +144,7 @@ def _parse(expr: str, names: Iterable[str]) -> tuple:
             return reduced(token, names)
         real = resolve(token, names)
         if real is None:
-            raise KeyError(f"{token!r} is not a variable in this file")
+            raise KeyError(unknown(token, names))
         return real
 
     def operand(token: str):
@@ -132,7 +156,7 @@ def _parse(expr: str, names: Iterable[str]) -> tuple:
         try:
             return float(token)
         except ValueError:
-            raise KeyError(f"{token!r} is not a variable in this file") from None
+            raise KeyError(unknown(token, names)) from None
 
     if m := _BARE.match(expr):
         return ("field", field(m.group(1)))
@@ -168,7 +192,7 @@ def metpy_plan(func: str, args: list[str], names: list[str]) -> tuple:
         elif role == "pressure":
             out.append(("axis", arg))          # the level axis: checked when read
         else:
-            raise KeyError(f"{arg!r} is not a variable in this file")
+            raise KeyError(unknown(arg, names))
     return ("metpy", func, tuple(out))
 
 
@@ -368,7 +392,7 @@ def reduced(text: str, names: Iterable[str]) -> tuple:
                        f"not an expression")
     name = resolve(chain.id, names)
     if name is None:
-        raise KeyError(f"{chain.id!r} is not a variable in this file")
+        raise KeyError(unknown(chain.id, names))
     seen = [(kind, key) for kind, key, _ in picks]
     if len(seen) != len(set(seen)):
         raise KeyError(f"{text!r}: one pick is written twice")
