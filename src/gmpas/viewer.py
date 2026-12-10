@@ -19,6 +19,7 @@ import errno
 import functools
 import getpass
 import gzip
+import hashlib
 import hmac
 import io
 import ipaddress
@@ -1450,6 +1451,86 @@ def _safe_header_value(value: str) -> str:
     return re.sub(r"[\x00-\x1f\x7f]", "", value)
 
 
+class _DeadlineReader:
+    """The request stream, read against the handler's whole-request deadline."""
+
+    def __init__(self, raw, handler):
+        self._raw, self._handler = raw, handler
+
+    def readline(self, *args):
+        self._handler._left()
+        return self._raw.readline(*args)
+
+    def read(self, *args):
+        self._handler._left()
+        return self._raw.read(*args)
+
+    def __getattr__(self, name):
+        return getattr(self._raw, name)
+
+
+#: connections handled at once; past it a new one is closed at once rather
+#: than given a thread, which counts against the user's process limit
+MAX_CONNECTIONS = 256
+
+
+class _Server(ThreadingHTTPServer):
+    """The HTTP server: a thread per connection, as many as MAX_CONNECTIONS,
+    and a client that went away is not a traceback in the user's log."""
+
+    daemon_threads = True
+
+    def __init__(self, *args, **kwargs):
+        self._slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+        super().__init__(*args, **kwargs)
+
+    def process_request(self, request, client_address):
+        if not self._slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
+    def handle_error(self, request, client_address):
+        if isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError, socket.timeout)):
+            return                      # the client left, or was too slow: nothing to say
+        super().handle_error(request, client_address)
+
+
+def _error_reply(handler, exc) -> None:
+    """A request that failed, answered: what was asked that cannot be -- a
+    ValueError, KeyError or IndexError -- as 400 in plain words; anything
+    else as 500, named by its type."""
+    mistake = isinstance(exc, (ValueError, KeyError, IndexError))
+    said = exc.args[0] if isinstance(exc, KeyError) and exc.args else exc
+    if isinstance(exc, IndexError):
+        said = "a step or level outside what this file has"
+    body = json.dumps({"error": str(said) if mistake
+                       else f"{type(exc).__name__}: {exc}"}).encode()
+    handler.send_response(400 if mistake else 500)
+    handler.send_header("Content-Type", "application/json")
+    handler.send_header("Content-Length", str(len(body)))
+    handler.end_headers()
+    handler.wfile.write(body)
+
+
+def _compress(q: dict) -> int:
+    """The PNG compression a request asks for, as zlib takes it (0-9)."""
+    try:
+        return int(np.clip(int(q.get("compress", 1)), 0, 9))
+    except (TypeError, ValueError):
+        return 1
+
+
 class PageHandler(BaseHTTPRequestHandler):
     """What every gmpas page handler has in common.
 
@@ -1461,6 +1542,22 @@ class PageHandler(BaseHTTPRequestHandler):
 
     #: an idle connection is let go: each holds a thread and a socket
     timeout = 60
+    #: ...and a request must arrive whole within this, however slowly it is
+    #: fed: the timeout above counts per read, and a header line every few
+    #: seconds would hold a thread for ever
+    request_deadline = 30.0
+
+    def setup(self):
+        super().setup()
+        self._deadline = _time.monotonic() + self.request_deadline
+        self.rfile = _DeadlineReader(self.rfile, self)
+
+    def _left(self) -> float:
+        left = self._deadline - _time.monotonic()
+        if left <= 0:
+            raise TimeoutError("the request did not arrive in time")
+        self.connection.settimeout(min(left, self.timeout))
+        return left
 
     def log_message(self, *a):              # keep the console quiet
         pass
@@ -1482,15 +1579,9 @@ class PageHandler(BaseHTTPRequestHandler):
         token = getattr(self.server, "gmpas_token", None)
         if not token:
             return True
-        name = f"gmpas_{self.server.server_address[1]}"
-        from http.cookies import SimpleCookie
-
-        jar = SimpleCookie()
-        try:
-            jar.load(self.headers.get("Cookie", ""))
-        except Exception:                                # noqa: BLE001
-            jar = SimpleCookie()
-        if name in jar and hmac.compare_digest(jar[name].value, token):
+        name = _cookie_name(token)
+        have = _cookie(self.headers.get("Cookie", ""), name)
+        if have and hmac.compare_digest(have, token):
             return True
         url = urlparse(self.path)
         given = parse_qs(url.query).get("token", [""])[0]
@@ -1543,6 +1634,25 @@ class PageHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
+def _cookie_name(token: str) -> str:
+    """The access cookie's name, from the token rather than the port: two
+    servers behind tunnels can share a port number, and a cookie named by it
+    let the second overwrite the first's."""
+    return "gmpas_" + hashlib.sha256(token.encode()).hexdigest()[:12]
+
+
+def _cookie(header: str, name: str) -> str:
+    """The value of cookie `name` in a Cookie header, or "". Read by hand:
+    the standard parser gives up at the first cookie it cannot read, so one
+    set by any other local app -- a JSON value, a space -- hid this one and
+    locked the owner out of their own viewer."""
+    for part in header.split(";"):
+        key, _, value = part.strip().partition("=")
+        if key == name:
+            return value.strip().strip('"')
+    return ""
+
+
 def _host_name(value: str) -> str:
     """The host in a Host or Origin header, without scheme, port or brackets."""
     value = value.strip().lower()
@@ -1581,8 +1691,10 @@ def _foreign(headers, path: str) -> str:
         return "this server answers to its own host name only"
     # the page's own requests carry its own host; an address is "ours" only
     # as a Host, since a site can be served from an address too
+    # host and port: a page on another port of this machine is another site
     origin = headers.get("Origin")
-    if origin is not None and _host_name(origin) != host:
+    if origin is not None and urlparse(origin).netloc.lower() != \
+            (headers.get("Host") or "").strip().lower():
         return "requests from another site are refused"
     site = headers.get("Sec-Fetch-Site", "")
     if site in ("cross-site", "same-site") and not (
@@ -2013,7 +2125,7 @@ def _handler(viewer: Viewer, html: str = ""):
                             float(q["vmax"]) if q.get("vmax") else None,
                             _px(q, "nx"),
                             _px(q, "ny"),
-                            int(q.get("compress", 1)),
+                            _compress(q),
                             **colours,
                         )
                     self.send_response(200)
@@ -2175,18 +2287,7 @@ def _handler(viewer: Viewer, html: str = ""):
                 # there is nobody to send this one, or an error about it, to
                 return None
             except Exception as exc:                      # surface, don't hang
-                # a ValueError or KeyError is what a request asked that cannot
-                # be: the asker's mistake (400), said as itself; the rest is
-                # the server's (500), named by its type
-                mistake = isinstance(exc, (ValueError, KeyError))
-                said = exc.args[0] if isinstance(exc, KeyError) and exc.args else exc
-                body = json.dumps({"error": str(said) if mistake
-                                   else f"{type(exc).__name__}: {exc}"}).encode()
-                self.send_response(400 if mistake else 500)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                return self.wfile.write(body)
+                return _error_reply(self, exc)
             self.send_error(404)
 
     return Handler
@@ -2284,6 +2385,15 @@ def submit_host() -> str:
 
 
 def reach_lines(host: str, port: int, token: str | None = None) -> list[str]:
+    lines = _reach_lines(host, port, token)
+    if token:
+        # the address is the key: whoever reads it -- or a log it went to -- can open the viewer
+        lines.append("  the address carries this server's access token: keep it, and any log "
+                     "this is written to, to yourself")
+    return lines
+
+
+def _reach_lines(host: str, port: int, token: str | None) -> list[str]:
     """How to actually open this server, as lines ready to print.
 
     The tunnel command is the whole point of this banner: on anything but a
@@ -2488,7 +2598,7 @@ def _bind(handler, port, host, attempts, strict) -> ThreadingHTTPServer:
     last = None
     for candidate in range(port, port + (1 if strict else attempts)):
         try:
-            return ThreadingHTTPServer((host, candidate), handler)
+            return _Server((host, candidate), handler)
         except OSError as exc:
             if exc.errno not in (errno.EADDRINUSE, errno.EACCES):
                 raise
@@ -2499,7 +2609,7 @@ def _bind(handler, port, host, attempts, strict) -> ThreadingHTTPServer:
             f"cannot bind {host}:{port} — {last.strerror}. "
             f"Pick a free port, or drop --port to let one be chosen."
         )
-    return ThreadingHTTPServer((host, 0), handler)      # 0 = any free port
+    return _Server((host, 0), handler)                  # 0 = any free port
 
 
 def serve(data_path, mesh_path="", port=8765, nx=1200, ny=700, open_browser=False,
