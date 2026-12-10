@@ -31,8 +31,12 @@ import numpy as np
 from ..cache import BuildCache
 from ..mesh import MpasMesh
 from ..viewer import (
+    OVERLAY_MAX_PX,
     PageHandler,
     ViewIndex,
+    _compress,
+    _error_reply,
+    _frame_slot,
     _overlay,
     _png,
     _px,
@@ -181,31 +185,28 @@ def _handler(viewer: MeshViewer, html: str):
                                       "application/json")
                 if url.path == "/api/frame":
                     extent = [float(v) for v in q["extent"].split(",")]
-                    png, lo, hi = viewer.frame(
-                        q.get("field", "cell_width_km"), extent,
-                        _px(q, "nx"),
-                        _px(q, "ny"),
-                        int(q.get("compress", 1)),
-                    )
+                    with _frame_slot(_px(q, "nx"), _px(q, "ny")):
+                        png, lo, hi = viewer.frame(
+                            q.get("field", "cell_width_km"), extent,
+                            _px(q, "nx"),
+                            _px(q, "ny"),
+                            _compress(q),
+                        )
                     self.send_response(200)
                     self.send_header("Content-Type", "image/png")
+                    self.send_header("Cache-Control", "no-store")
                     self.send_header("X-Range", f"{lo},{hi}")
                     self.send_header("Content-Length", str(len(png)))
                     self.end_headers()
                     return self.wfile.write(png)
                 if url.path == "/api/overlay":
                     extent = [float(v) for v in q["extent"].split(",")]
-                    return self._send(viewer.overlay(
-                        extent,
-                        _px(q, "nx"),
-                        _px(q, "ny")), "image/png")
+                    size = [min(_px(q, k) or OVERLAY_MAX_PX, OVERLAY_MAX_PX)
+                            if q.get(k) else None for k in ("nx", "ny")]
+                    with _frame_slot(*size):
+                        return self._send(viewer.overlay(extent, *size), "image/png")
             except Exception as exc:                      # surface, don't hang
-                body = json.dumps({"error": f"{type(exc).__name__}: {exc}"}).encode()
-                self.send_response(500)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                return self.wfile.write(body)
+                return _error_reply(self, exc)
             self.send_error(404)
 
     return Handler

@@ -264,7 +264,7 @@ class MpasMesh:
                 return cls._build(path)
 
             cache = cache_path(path)
-            why = _unusable(cache)
+            why = _unusable(cache, path)
             if why is None:
                 print(f"gmpas: using cached mesh geometry ({cache})", file=sys.stderr)
             elif why:
@@ -772,11 +772,12 @@ def _build_to_dir(path: Path, cache: Path, chunk: int = BUILD_CHUNK) -> None:
     tmp.rename(cache)
 
 
-def _unusable(cache: Path) -> str | None:
+def _unusable(cache: Path, mesh_path: Path | None = None) -> str | None:
     """Why a cache directory cannot be trusted as it stands, "" when there is
-    none, or None when it is good: not a symlink, and every array the length
-    meta.json says the mesh has. A truncated array -- an interrupted copy, or
-    one planted in a shared cache folder -- would otherwise load silently."""
+    none, or None when it is good: no symlink in it, the mesh file's own cell
+    and edge counts, and every array that long. A truncated array -- an
+    interrupted copy, or one planted in a shared cache folder -- would
+    otherwise load silently."""
     if cache.is_symlink():
         return "is a symlink"
     meta_file = cache / "meta.json"
@@ -785,7 +786,14 @@ def _unusable(cache: Path) -> str | None:
     try:
         meta = json.loads(meta_file.read_text())
         sizes = {"cell": int(meta["n_cells"]), "edge": int(meta["n_edges"])}
+        if mesh_path is not None:
+            cells, edges = _header_dims(mesh_path)
+            if cells >= 0 and (cells, edges) != (sizes["cell"], sizes["edge"]):
+                return (f"is for {sizes['cell']:,} cells and {sizes['edge']:,} edges, "
+                        f"the mesh has {cells:,} and {edges:,}")
         for name in CACHED_ARRAYS:
+            if (cache / f"{name}.npy").is_symlink():
+                return f"holds {name} as a symlink"
             arr = np.load(cache / f"{name}.npy", mmap_mode="r")
             want = sizes["edge" if "edge" in name else "cell"]
             if arr.shape[:1] != (want,):
