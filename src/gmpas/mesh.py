@@ -20,6 +20,7 @@ import json
 import os
 import shutil
 import sys
+import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -263,8 +264,14 @@ class MpasMesh:
                 return cls._build(path)
 
             cache = cache_path(path)
-            if (cache / "meta.json").exists():
+            why = _unusable(cache)
+            if why is None:
                 print(f"gmpas: using cached mesh geometry ({cache})", file=sys.stderr)
+            elif why:
+                print(f"gmpas: the cache at {cache} {why} — building it again",
+                      file=sys.stderr)
+                with timing.step("mesh.build"):
+                    _build_to_dir(path, cache)
             else:
                 print(f"gmpas: no cache for {path.name} yet — building geometry at "
                       f"{cache} (first use of this mesh; large global meshes can "
@@ -561,10 +568,15 @@ def _build_to_dir(path: Path, cache: Path, chunk: int = BUILD_CHUNK) -> None:
     """
     import netCDF4
 
-    tmp = cache.with_name(cache.name + ".partial")
-    if tmp.exists():
-        shutil.rmtree(tmp)
-    tmp.mkdir(parents=True, exist_ok=True)
+    # a fresh directory of its own, made atomically: a fixed ".partial" name
+    # could be raced with a symlink by anyone who can write the cache folder
+    # (a shared GMPAS_CACHE_DIR) and the build written wherever it pointed
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix=cache.name + ".partial-", dir=cache.parent))
+    # mkdtemp makes it 0700; a cache is shared as the umask says, as before
+    umask = os.umask(0)
+    os.umask(umask)
+    os.chmod(tmp, 0o777 & ~umask)
 
     nc = netCDF4.Dataset(path)
     nc.set_auto_mask(False)
@@ -753,9 +765,34 @@ def _build_to_dir(path: Path, cache: Path, chunk: int = BUILD_CHUNK) -> None:
     finally:
         nc.close()
 
-    if cache.exists():
+    if cache.is_symlink():
+        cache.unlink()                        # never follow one into someone else's folder
+    elif cache.exists():
         shutil.rmtree(cache)
     tmp.rename(cache)
+
+
+def _unusable(cache: Path) -> str | None:
+    """Why a cache directory cannot be trusted as it stands, "" when there is
+    none, or None when it is good: not a symlink, and every array the length
+    meta.json says the mesh has. A truncated array -- an interrupted copy, or
+    one planted in a shared cache folder -- would otherwise load silently."""
+    if cache.is_symlink():
+        return "is a symlink"
+    meta_file = cache / "meta.json"
+    if not meta_file.exists():
+        return ""
+    try:
+        meta = json.loads(meta_file.read_text())
+        sizes = {"cell": int(meta["n_cells"]), "edge": int(meta["n_edges"])}
+        for name in CACHED_ARRAYS:
+            arr = np.load(cache / f"{name}.npy", mmap_mode="r")
+            want = sizes["edge" if "edge" in name else "cell"]
+            if arr.shape[:1] != (want,):
+                return f"holds {name} of {arr.shape[0]:,} rows for {want:,}"
+    except (OSError, ValueError, KeyError) as exc:
+        return f"cannot be read ({exc})"
+    return None
 
 
 # ----------------------------------------------------------------- geometry
