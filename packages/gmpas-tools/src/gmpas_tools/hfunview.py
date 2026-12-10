@@ -29,7 +29,16 @@ import numpy as np
 from gmpas.cache import BuildCache
 from gmpas.prep.layout import page
 from gmpas.raster import target_grid
-from gmpas.viewer import PageHandler, _overlay, _png, _px, bind, ramp, reach_lines
+from gmpas.viewer import (
+    PageHandler,
+    _overlay,
+    _png,
+    _px,
+    bind,
+    new_token,
+    ramp,
+    reach_lines,
+)
 
 from .hfun import GRADIENT_GUIDELINE, Hfun, diagnose
 
@@ -226,15 +235,17 @@ def report(viewer: HfunViewer) -> str:
 
 def serve(hfun_path, port: int = 8765, nx: int = 1200, ny: int = 700,
           host: str = "127.0.0.1",
-          strict_port: bool = False):
+          strict_port: bool = False, token=True):
     """Start the distance-function viewer and block until interrupted.
 
     Same tunnelling rules as `gmpas view` and `gmpas prep view`.
     """
     viewer = HfunViewer(hfun_path, nx=nx, ny=ny)
+    # an access token every request must carry, as core's own servers do
+    token = new_token() if token is True else (token or None)
     server = bind(_handler(viewer, page(f"gmpas prep hfun · "
                                         f"{viewer.hfun.path.name}")),
-                  port, host=host, strict=strict_port)
+                  port, host=host, strict=strict_port, token=token)
     port = server.server_address[1]
 
     print(report(viewer))
@@ -243,7 +254,7 @@ def serve(hfun_path, port: int = 8765, nx: int = 1200, ny: int = 700,
     # "<login-node>" for the reader to substitute, and could not tell a login
     # node from a compute node. The shared one reads the scheduler's own
     # environment and prints a command with nothing left to fill in.
-    for line in reach_lines(host, port):
+    for line in reach_lines(host, port, token):
         print(line)
     print("ctrl-c to stop")
     sys.stdout.flush()
