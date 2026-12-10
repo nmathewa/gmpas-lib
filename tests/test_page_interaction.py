@@ -634,3 +634,22 @@ def test_the_point_panel_stays_on_the_map_after_its_chart_grows(page):
     finally:
         page.evaluate("() => ptClose()")
         page.set_viewport_size({"width": 1100, "height": 800})
+
+
+def test_an_exported_figure_takes_the_range_on_screen(page):
+    """A figure exported from the map once picked its own colour range, which
+    differed from the map it was exported from."""
+    asked = []
+    page.on("request",
+            lambda r: asked.append(r.url) if "api/export/figure" in r.url else None)
+    page.fill("#vmin", "")
+    page.fill("#vmax", "")
+    page.wait_for_function("() => lastRange", timeout=15000)
+    lo, hi = page.evaluate("() => lastRange")
+    with page.expect_response(lambda r: "api/export/figure" in r.url, timeout=60000):
+        page.evaluate("() => document.querySelector('#expfig').click()")
+    from urllib.parse import parse_qs, urlparse
+
+    q = parse_qs(urlparse(asked[-1]).query)
+    assert float(q["vmin"][0]) == pytest.approx(lo)
+    assert float(q["vmax"][0]) == pytest.approx(hi)

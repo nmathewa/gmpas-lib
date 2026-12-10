@@ -4791,8 +4791,11 @@ async function exportAs(kind, label){
     if($("#kind").value==="section")
       Object.entries(secParams()).forEach(([k,v])=>p.set(k,v));
   }
-  // GIF must have one range for the whole run, or every frame rescales
-  if(kind==="gif" && !$("#vmin").value && lastRange && !plotMode()){
+  // A map exported -- a figure or a GIF -- takes the range the screen shows
+  // unless one was typed: a figure picking its own differed from the map it
+  // was exported from, and a GIF must hold one range for every frame
+  if((kind==="gif" || kind==="figure") && !$("#vmin").value && !$("#vmax").value
+     && lastRange && !plotMode()){
     p.set("vmin",lastRange[0]); p.set("vmax",lastRange[1]);
   }
   const t0=performance.now();
