@@ -110,7 +110,7 @@ else:
 
 # kept in step with pyproject.toml by test_version.py -- `gmpas --version` and
 # the built wheel disagreeing is the kind of thing only noticed after a release
-__version__ = "0.9.0"
+__version__ = "0.10.0"
 
 __all__ = [
     # entry points
