@@ -25,6 +25,15 @@ ADDONS = {
 }
 REPO = "https://github.com/nmathewa/gmpas-lib"
 
+#: The version of what an add-on plugs into: these functions, the page's
+#: add-on slots and routes (viewer.PAGE_ADDONS, _dressed, the `page` module
+#: contract) and the core helpers the add-ons import. An add-on says which
+#: it was built for as `CORE_API` in its package; core refuses, with the
+#: add-on's install line, one built for another -- so updating gmpas from
+#: PyPI says what to update rather than failing deep inside a request.
+#: Raised only when that surface changes incompatibly.
+API = 1
+
 
 def install_line(addon: str) -> str:
     """The command that installs an add-on, from its branch."""
@@ -55,11 +64,26 @@ def require(addon: str, module: str = ""):
     package = ADDONS[addon][0]
     name = f"{package}.{module}" if module else package
     try:
+        top = importlib.import_module(package)
+        built_for = getattr(top, "CORE_API", API)
+        if built_for != API:
+            raise MissingAddon(
+                f"{package} was built for gmpas add-on API {built_for}, and this gmpas "
+                f"({_core_version()}) offers {API}: update the add-on with "
+                f"{install_line(addon)}", name=package)
         return importlib.import_module(name)
     except ModuleNotFoundError as exc:
+        if isinstance(exc, MissingAddon):
+            raise
         if exc.name and (exc.name == package or exc.name.startswith(package + ".")):
             raise MissingAddon(hint(addon), name=package) from None
         raise
+
+
+def _core_version() -> str:
+    from . import __version__
+
+    return __version__
 
 
 def missing(exc: BaseException) -> str:

@@ -161,3 +161,22 @@ def test_the_core_page_has_no_chat_and_slots_for_one():
         assert viewer.PAGE.count(slot) == 1
 
 
+
+
+def test_an_addon_built_for_another_api_is_refused_with_its_install_line(monkeypatch):
+    """Updating gmpas from PyPI must not break an add-on deep inside a
+    request: one built for another add-on API is named, with how to update it."""
+    import sys
+    import types
+
+    from gmpas import _addons
+
+    fake = types.ModuleType("gmpas_chat")
+    fake.CORE_API = _addons.API + 1
+    monkeypatch.setitem(sys.modules, "gmpas_chat", fake)
+    with pytest.raises(_addons.MissingAddon) as err:
+        _addons.require("chat")
+    assert f"API {_addons.API + 1}" in str(err.value)
+    assert _addons.install_line("chat") in str(err.value)
+    fake.CORE_API = _addons.API
+    assert _addons.require("chat") is fake
