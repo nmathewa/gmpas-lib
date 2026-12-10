@@ -100,6 +100,15 @@ def parse(expr: str, names: Iterable[str]) -> tuple:
 
     Raises KeyError, naming what was not understood.
     """
+    try:
+        return _parse(expr, names)
+    except (MemoryError, RecursionError):
+        # Python's parser gives up on deep nesting with these: the
+        # expression is what is wrong, so it is said as one
+        raise KeyError(f"{expr[:40]!r}...: nested too deeply to read") from None
+
+
+def _parse(expr: str, names: Iterable[str]) -> tuple:
     # the patterns backtrack on a long run of digits, and the expression
     # comes from a request: past this it is refused before it is matched
     if len(expr) > MAX_EXPR:

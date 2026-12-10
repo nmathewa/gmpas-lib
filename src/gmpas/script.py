@@ -1091,6 +1091,15 @@ def read(text: str, meta: dict, shown: str | None = None) -> tuple[str, dict]:
     """A script checked against one open file and the view on screen:
     (the text as applied, what `resolve` made of it). The file's own names
     for its axes are taken as xarray takes them (see `native`)."""
+    try:
+        return _read(text, meta, shown)
+    except (MemoryError, RecursionError):
+        # Python's own parser gives up on deep nesting -- (((((...))))) --
+        # with these; it is the script that is wrong, not the server
+        raise ScriptError("the script is nested too deeply to read") from None
+
+
+def _read(text: str, meta: dict, shown: str | None) -> tuple[str, dict]:
     parsed = parse(native(text, meta), shown)
     more = underlay(text, parsed, shown)
     if more is not None:
