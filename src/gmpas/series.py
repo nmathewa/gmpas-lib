@@ -17,6 +17,7 @@ this class deliberately does not try to replace it.
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 import sys
@@ -136,7 +137,34 @@ def can_spawn() -> bool:
     """
     import multiprocessing as mp
 
-    return not mp.current_process().daemon
+    return not mp.current_process().daemon and _main_is_safe_to_rerun()
+
+
+@functools.lru_cache(maxsize=1)
+def _main_is_safe_to_rerun() -> bool:
+    """Whether a worker may import this process's main script.
+
+    Workers are started by `forkserver` or `spawn`, and each imports the main
+    script again. A plain script with no `if __name__ == "__main__":` guard
+    then runs its top level once per worker -- writing its files again, and
+    opening the same run, whose scan starts more workers, which Python
+    refuses with a traceback each. Interactive sessions, notebooks, the
+    `gmpas` command and `python -m gmpas...` are safe; a script is safe when
+    it has the guard. Otherwise the reads happen here instead: slower on a
+    huge run, never wrong.
+    """
+    main = sys.modules.get("__main__")
+    path = getattr(main, "__file__", None)
+    if path is None:
+        return True                       # interactive, a notebook, an embedded interpreter
+    spec = getattr(main, "__spec__", None)
+    if spec is not None and str(spec.name).split(".")[0] == "gmpas":
+        return True                       # python -m gmpas.cli
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False                      # "<stdin>" or gone: a worker could not import it
+    return "__main__" in text
 
 
 def _pool_context():
