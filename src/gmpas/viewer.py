@@ -1196,12 +1196,19 @@ class Viewer:
         try:
             ax = fig.add_subplot()
             da.plot.hist(ax=ax)
-            ax.set_title(f"{var} — {self.series.labels[time]}")
+            # the field's label as the map's colour bar writes it (units as
+            # W m⁻², not W m^{-2}); xarray's own wraps a long one in three
+            label = (_data.field_label(self.series.dataarray(var, time))
+                     if var in self.plottable_cell_vars() else var)
+            ax.set_xlabel(label)
+            ax.set_ylabel("cells")
             area = np.asarray(self.mesh.area_cell)[inside]
             note = f"{int(inside.sum()):,} cells in view, each counted once"
             if area.size and np.ptp(area) > 1e-6 * float(area.max()):
                 note += "; the cells differ in area and are not weighted by it"
-            fig.text(0.01, 0.005, note, fontsize=7, color="0.35", ha="left", va="bottom")
+            # the note under the title, inside the layout, never over an axis
+            fig.suptitle(f"{var} — {self.series.labels[time]}")
+            ax.set_title(note, fontsize=8, color="0.35")
             buf = io.BytesIO()
             fig.savefig(buf, format="png", dpi=dpi)
             return buf.getvalue()
@@ -2168,8 +2175,14 @@ def _handler(viewer: Viewer, html: str = ""):
                 # there is nobody to send this one, or an error about it, to
                 return None
             except Exception as exc:                      # surface, don't hang
-                body = json.dumps({"error": f"{type(exc).__name__}: {exc}"}).encode()
-                self.send_response(500)
+                # a ValueError or KeyError is what a request asked that cannot
+                # be: the asker's mistake (400), said as itself; the rest is
+                # the server's (500), named by its type
+                mistake = isinstance(exc, (ValueError, KeyError))
+                said = exc.args[0] if isinstance(exc, KeyError) and exc.args else exc
+                body = json.dumps({"error": str(said) if mistake
+                                   else f"{type(exc).__name__}: {exc}"}).encode()
+                self.send_response(400 if mistake else 500)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
@@ -2589,9 +2602,20 @@ input[type=range]{width:100%;accent-color:var(--accent)}
        padding:12px;min-height:0;overflow:hidden}
 #frame{display:grid;grid-template-columns:auto auto;grid-template-rows:auto auto}
 #plotimg{display:none;max-width:100%;max-height:100%;background:#fff;border-radius:4px}
-#stage.plotting #msg{top:auto;bottom:14px}   /* keep off the figure's own title */
-/* --generic layers: a stack editor in a wider right panel */
+/* over a figure the message sits in the top corner: centred it covered the
+   title, and at the bottom the x axis */
+#stage.plotting #msg{top:6px;left:auto;right:10px;transform:none}
+/* layers: a stack editor in a wider right panel */
 body.layering #right{width:330px}
+/* a narrow window gives the map the room: the side panels narrow first,
+   rather than squeezing the map to a strip between two fixed columns */
+@media (max-width:1180px){
+  #side{width:190px} #right{width:190px} body.layering #right{width:260px}
+  #top{gap:8px;padding:6px 10px}
+}
+@media (max-width:960px){
+  #side{width:150px} #right{width:165px} body.layering #right{width:220px}
+}
 body.layering #cmapsec,body.layering #rangesec,body.layering #coloursec{display:none}
 #lyList{margin-top:8px;border:1px solid var(--line);border-radius:4px}
 .lyrow{display:flex;align-items:center;gap:5px;padding:5px 6px;
@@ -2627,6 +2651,7 @@ body.layering #cmapsec,body.layering #rangesec,body.layering #coloursec{display:
            margin-top:6px;resize:vertical;white-space:pre}
 #scriptsec .row{display:flex;gap:6px}
 #scripthint.bad{color:#e88}
+#vmin.bad,#vmax.bad{outline:1px solid #e88}
 /*gmpas:addon-css*/
 #lyJsonBox{width:100%;box-sizing:border-box;height:180px;font:11px monospace;margin-top:6px}
 #lyFig summary{cursor:pointer;color:var(--dim);font-size:11px;margin-top:8px}
@@ -2743,12 +2768,12 @@ button.on{background:var(--accent);color:var(--on-accent);border-color:var(--acc
   <div class="sec">
     <label>derive</label>
     <div style="display:flex;gap:6px">
-      <input type="text" id="deriveExpr" placeholder="a - b, q * 1000, hypot(a,b), diff(a)">
+      <input type="text" id="deriveExpr" aria-label="derived field expression" placeholder="a - b, q * 1000, hypot(a,b), diff(a)">
       <button id="deriveBtn">show</button>
     </div>
   </div>
   <details class="sec" id="scriptsec" style="display:none"><summary>script</summary>
-    <textarea id="scriptBox" spellcheck="false"
+    <textarea id="scriptBox" aria-label="script" spellcheck="false"
       placeholder="var = t2m&#10;time = 0&#10;levels = (0,30,2)&#10;proj = Mercator"></textarea>
     <div class="row" style="margin-top:6px"><button id="scriptApply" style="flex:1">apply</button>
       <button id="scriptFrom" title="write this view as a script">from view</button>
@@ -2768,11 +2793,11 @@ button.on{background:var(--accent);color:var(--on-accent);border-color:var(--acc
   <kbd>?</kbd><kbd>Esc</kbd>this help</div></div>
 <div id="main">
   <div id="top">
-    <span>time <b id="tlab">–</b></span><input type="range" id="time" min="0" max="0" style="width:150px">
-    <span><span id="lname">level</span> <b id="llab">0</b></span><input type="range" id="level" min="0" max="0" style="width:110px"><span id="lpin" class="pin"></span>
+    <span>time <b id="tlab">–</b></span><input type="range" id="time" aria-label="time step" min="0" max="0" style="width:150px">
+    <span><span id="lname">level</span> <b id="llab">0</b></span><input type="range" id="level" aria-label="level" min="0" max="0" style="width:110px"><span id="lpin" class="pin"></span>
     <span id="kindbox" style="display:none">plot
       <select id="kind" style="width:auto"></select></span>
-    <span>zoom</span><input type="range" id="zoom" min="0" max="800" value="0" style="width:110px">
+    <span>zoom</span><input type="range" id="zoom" aria-label="zoom" min="0" max="800" value="0" style="width:110px">
     <label style="white-space:nowrap"><input type="checkbox" id="grid" checked
       style="vertical-align:-1px"> grid</label>
     <button id="home">reset view</button>
@@ -2782,11 +2807,11 @@ button.on{background:var(--accent);color:var(--on-accent);border-color:var(--acc
   </div>
   <div id="stage">
     <div id="reducebar" role="progressbar" aria-label="reading steps"></div>
-    <img id="plotimg" alt=""><div id="hovmark"></div>
+    <img id="plotimg" alt="the plot"><div id="hovmark"></div>
     <div id="frame">
       <div id="latax"></div>
       <div id="wrap">
-        <img id="data" draggable="false" alt=""><img id="over" draggable="false" alt="">
+        <img id="data" draggable="false" alt="the field on the map"><img id="over" draggable="false" alt="">
         <div id="grat"></div>
         <div id="ptmark"><i></i><i></i></div>
         <div id="scale"><span id="scaletext"></span><div id="scalebar"></div></div>
@@ -2913,7 +2938,7 @@ button.on{background:var(--accent);color:var(--on-accent);border-color:var(--acc
 
   <div class="sec" id="rangesec"><label>colour range</label>
     <div class="row">
-      <input type="text" id="vmin" placeholder="auto"><input type="text" id="vmax" placeholder="auto">
+      <input type="text" id="vmin" aria-label="colour range minimum" placeholder="auto"><input type="text" id="vmax" aria-label="colour range maximum" placeholder="auto">
     </div>
     <div class="row" style="margin-top:6px">
       <button id="reset">auto</button><button id="lockrange">lock to view</button>
@@ -2921,15 +2946,15 @@ button.on{background:var(--accent);color:var(--on-accent);border-color:var(--acc
   </div>
 
   <div class="sec" id="extentsec"><label>extent</label>
-    <div class="row"><input type="text" id="elon0" placeholder="lon min"><input type="text" id="elon1" placeholder="lon max"></div>
-    <div class="row" style="margin-top:6px"><input type="text" id="elat0" placeholder="lat min"><input type="text" id="elat1" placeholder="lat max"></div>
+    <div class="row"><input type="text" id="elon0" aria-label="longitude minimum" placeholder="lon min"><input type="text" id="elon1" aria-label="longitude maximum" placeholder="lon max"></div>
+    <div class="row" style="margin-top:6px"><input type="text" id="elat0" aria-label="latitude minimum" placeholder="lat min"><input type="text" id="elat1" aria-label="latitude maximum" placeholder="lat max"></div>
     <div class="row" style="margin-top:6px"><button id="applyext">apply</button><button id="copyext">copy</button></div>
     <div class="hint" id="exthint"></div>
   </div>
 
   <div class="sec" id="animsec"><label>animation</label>
     <div class="kv"><span>frames / second</span><b id="fpslab">8</b></div>
-    <input type="range" id="fps" min="1" max="24" value="8">
+    <input type="range" id="fps" aria-label="frames per second" min="1" max="24" value="8">
     <div class="kv" style="margin-top:8px"><span>quality</span><b id="qlab">fast</b></div>
     <input type="range" id="quality" min="1" max="9" value="1"
            title="PNG compression: lower is faster to build, higher is smaller to transfer">
@@ -2981,7 +3006,23 @@ function projQ(p){
 }
 const ZMAX=800;                               // slider units, 100 per doubling
 
-function say(t){const m=$("#msg");m.textContent=t;m.style.opacity=t?1:0;}
+// Any message, as a reader should see it: no Python class name in front, no
+// quotes a KeyError adds, and a server that has gone said as that
+function plain(t){
+  let s=String(t==null ? "" : t);
+  if(/Failed to fetch|NetworkError|Load failed/.test(s))
+    return "no answer from the gmpas server \u2014 has it stopped?";
+  s=s.replace(/^(TypeError|[A-Za-z]*Error): /, "");
+  const q=s.match(/^(["'])(.*)\\1$/s);
+  return q ? q[2] : s;
+}
+function say(t){const m=$("#msg");m.textContent=plain(t);m.style.opacity=t?1:0;}
+// a request nothing else caught -- a click, a script applied, after the
+// server stopped -- is said rather than lost in the console
+window.addEventListener("unhandledrejection", e=>{
+  const r=e.reason; if(r && r.name==="AbortError") return;
+  say(r && r.message ? r.message : r);
+});
 function aspect(){ return M.nx/M.ny; }
 
 // a view is a centre plus a longitude span; latitude span follows the image
@@ -3138,7 +3179,7 @@ function scriptBoot(){
 const ADDON_BOOT=[];
 //gmpas:addon-js
 function scriptSay(text, bad){
-  const h=$("#scripthint"); h.textContent=text; h.classList.toggle("bad", !!bad);
+  const h=$("#scripthint"); h.textContent=plain(text); h.classList.toggle("bad", !!bad);
 }
 // A script changes several things at once, and each control would ask for
 // its own frame. Held, they ask for none; one frame is drawn at the end.
@@ -3309,8 +3350,15 @@ async function scriptSet(s, first){
 $("#scriptApply").onclick = ()=>scriptRun($("#scriptBox").value);
 $("#scriptFrom").onclick = ()=>{ if(!cur) return;
   $("#scriptBox").value=scriptText(); scriptSay("this view, as a script"); };
-$("#scriptCopy").onclick = ()=>{
-  navigator.clipboard?.writeText($("#scriptBox").value); scriptSay("copied"); };
+// "copied" only when it was: a page opened by address rather than as
+// localhost has no clipboard to write to, and the write itself can be refused
+async function copyText(text){
+  if(!navigator.clipboard) return "no clipboard here (the page is not on localhost): select and copy it by hand";
+  try{ await navigator.clipboard.writeText(text); return ""; }
+  catch(e){ return "the browser refused the clipboard: select and copy it by hand"; }
+}
+$("#scriptCopy").onclick = async ()=>{
+  const why=await copyText($("#scriptBox").value); scriptSay(why || "copied", !!why); };
 $("#scriptBox").addEventListener("keydown", e=>{
   e.stopPropagation();                 // typing is not the map's arrow keys
   if(e.key==="Enter" && (e.ctrlKey||e.metaKey)){ e.preventDefault();
@@ -3398,6 +3446,7 @@ function pick(name){
   $("#lname").textContent = cur.dim || "level";
   $("#lpin").textContent = (cur.pinned||[]).length
     ? `${cur.pinned.join(", ")} at 0` : "";
+  levelShown();
   fillKinds();
   if(!plotMode()) overlay();
   ptRefresh();                 // the panel was about the variable we just left
@@ -3517,6 +3566,7 @@ function pickDerived(expr){
   $("#time").max=M.steps-1; $("#tlab").textContent=M.labels[$("#time").value|0];
   $("#level").max=cur.levels-1; $("#level").value=0; $("#llab").textContent=0;
   $("#lname").textContent=(lv && lv.dim) || "level"; $("#lpin").textContent="";
+  levelShown();
   fillKinds();
   ptRefresh();
   overlay(); draw();
@@ -3850,7 +3900,7 @@ async function draw(){
   say(`${cur.label} \u00b7 ${Math.round(performance.now()-t0)} ms`);
   }catch(e){
     if(e.name==="AbortError") return;   // superseded by a newer draw()
-    say("render failed: "+e);
+    say(e);
   }finally{
     if(drawCtrl===ctrl) drawCtrl=null;  // don't clobber a newer request's state
   }
@@ -4405,8 +4455,10 @@ function renderAnimList(){
     // ruling must survive this refresh rather than be overwritten by it
     btn.disabled = !caps().frames
       || (!!entry && entry.loading && !playing && entry.ready===0);
+    // paused while frames still arrive is play again, not "loading": the
+    // frames already here play at once
     btn.textContent = playing ? "⏸ pause"
-                     : (entry && entry.loading) ? "loading…"
+                     : (entry && entry.loading && entry.ready===0) ? "loading…"
                      : "▶ play";
     btn.classList.toggle("on", !!playing);
   }
@@ -4481,7 +4533,13 @@ async function animLoad(key, params){
 }
 
 function stopPlayback(){
+  const was=playingKey;
   playingKey=null; clearInterval(animTimer); animTimer=null; renderAnimList();
+  // the status line was the playing one: say it stopped, and how far the
+  // frames still loading in the background have got
+  const entry=was && anims.get(was);
+  $("#animstate").textContent = entry && entry.loading
+    ? `paused \u00b7 ${entry.ready}/${entry.total} frames loaded` : "";
 }
 function startPlaybackOf(key){
   const entry=anims.get(key);
@@ -4565,10 +4623,10 @@ $("#applyext").onclick = ()=>{
   if(box[1]<=box[0]||box[3]<=box[2]){ say("extent must be min then max"); return; }
   stopPlayback(); view=fit(box); clamp(); overlay(); draw(); panel();
 };
-$("#copyext").onclick = ()=>{
-  const b=boxOf(view).map(v=>v.toFixed(4));
-  navigator.clipboard?.writeText(b.join(", "));
-  say("extent copied");
+$("#copyext").onclick = async ()=>{
+  const b=boxOf(view).map(v=>v.toFixed(4)).join(", ");
+  const why=await copyText(b);
+  say(why ? `${why}: ${b}` : "extent copied");
 };
 $("#lockrange").onclick = ()=>{
   if(!lastRange) return;
@@ -4639,7 +4697,7 @@ async function exportAs(kind, label){
     a.click(); setTimeout(()=>URL.revokeObjectURL(a.href), 10000);
     $("#exphint").textContent=`${a.download} \u00b7 ${(blob.size/1048576).toFixed(1)} MB `+
                               `\u00b7 ${((performance.now()-t0)/1000).toFixed(1)}s`;
-  }catch(e){ $("#exphint").textContent="export failed: "+e; }
+  }catch(e){ $("#exphint").textContent="export failed: "+plain(e); }
   finally{ btns.forEach(b=>b.disabled=false); }
 }
 $("#expfig").onclick = ()=>exportAs("figure","figure");
@@ -4674,7 +4732,25 @@ $("#level").oninput = e=>{ $("#llab").textContent=e.target.value; stopPlayback()
   else ptStale("level changed");
   draw(); };
 $("#cmap").onchange = ()=>{ stopPlayback(); draw(); };
-$("#vmin").onchange = draw; $("#vmax").onchange = draw;
+// A field with one level has no level to choose: the slider is not shown
+function levelShown(){
+  const one=(+$("#level").max||0)<1;
+  $("#level").style.display = one ? "none" : "";
+  $("#lname").parentNode.style.display = one ? "none" : "";
+}
+// The colour range is checked before it is drawn: a minimum above the
+// maximum, or a word, used to draw a flat field or come back as an error
+function rangeChanged(){
+  const lo=$("#vmin").value.trim(), hi=$("#vmax").value.trim();
+  const bad = (lo && !isFinite(+lo)) ? `${lo} is not a number`
+            : (hi && !isFinite(+hi)) ? `${hi} is not a number`
+            : (lo && hi && +lo>=+hi) ? `the colour range runs from low to high: ${lo} is not below ${hi}`
+            : "";
+  $("#vmin").classList.toggle("bad", !!bad); $("#vmax").classList.toggle("bad", !!bad);
+  if(bad){ say(bad); return; }
+  draw();
+}
+$("#vmin").onchange = rangeChanged; $("#vmax").onchange = rangeChanged;
 $("#reset").onclick = ()=>{ $("#vmin").value=""; $("#vmax").value=""; draw(); };
 $("#home").onclick = ()=>{ view={...home}; clamp(); schedule(0); };
 
@@ -4701,6 +4777,11 @@ document.addEventListener("keydown", e=>{
   const t=e.target, tag=(t && t.tagName)||"";
   if(tag==="INPUT" && t.type!=="range" && t.type!=="checkbox" ||
      tag==="TEXTAREA" || tag==="SELECT" || (t && t.isContentEditable)) return;
+  // a focused slider other than time moves itself with the arrow keys, as
+  // any slider does; only time's own keys are the page's
+  if(tag==="INPUT" && t.type==="range" && t.id!=="time" &&
+     ["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Home","End","PageUp","PageDown"]
+       .includes(e.key)) return;
   const help=$("#keyhelp");
   if(e.key==="?"){ help.classList.toggle("on"); e.preventDefault(); return; }
   if(e.key==="Escape" && help.classList.contains("on")){ help.classList.remove("on"); return; }
@@ -4818,7 +4899,9 @@ $("#wrap").onpointerup = async ev=>{
   }
   if(d.cell<0){                            // beyond a regional grid or mesh
     $("#probe2").textContent="outside the data";
-    if(PT) $("#pthint").textContent="that point is outside the data";
+    // the panel showed the last point: left open it read as this one
+    if(PT) ptClose();
+    say("that point is outside the data");
     return;
   }
   $("#probe2").innerHTML=`cell ${d.cell}<br>${d.lat}\u00b0, ${d.lon}\u00b0<br>`+
@@ -5154,6 +5237,9 @@ function ptSummary(body){
 // A small SVG rather than a plotted PNG: it redraws on hover and on the time
 // slider without asking the server for anything.
 function ptChart(){
+  // a chart makes the panel taller: keep it inside the map once it has grown,
+  // or its log/copy/save buttons end up under the colour bar
+  requestAnimationFrame(ptClamp);
   if(PT && PT.show==="profile" && PT.profile) return ptProfChart();
   const svg=$("#ptchart"), body=PT&&PT.series;
   if(!body){ svg.style.display="none"; return; }

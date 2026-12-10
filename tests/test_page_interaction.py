@@ -573,3 +573,64 @@ def test_a_big_reduction_on_a_run_declined_reads_nothing(monthly_run_page, monke
     pg.wait_for_function("() => /not read/.test(document.body.innerText)", timeout=15000)
     assert not viewer.reduce_cost("sst.max('time')", 0)["done"]
     assert viewer._reduce_jobs.running() == 0
+
+
+def test_a_colour_range_upside_down_or_not_a_number_is_said_not_drawn(page):
+    page.evaluate("() => { lastRange = null; }")
+    page.fill("#vmin", "310")
+    page.fill("#vmax", "300")
+    page.dispatch_event("#vmax", "change")
+    page.wait_for_function(
+        "() => /low to high/.test(document.querySelector('#msg').textContent)",
+        timeout=5000)
+    assert page.evaluate("() => document.querySelector('#vmin').classList.contains('bad')")
+    page.fill("#vmax", "abc")
+    page.dispatch_event("#vmax", "change")
+    page.wait_for_function("() => /abc is not a number/.test("
+                           "document.querySelector('#msg').textContent)", timeout=5000)
+    page.fill("#vmin", "")
+    page.fill("#vmax", "")
+    page.dispatch_event("#vmax", "change")
+    assert not page.evaluate(
+        "() => document.querySelector('#vmin').classList.contains('bad')")
+
+
+def test_messages_are_plain_words(page):
+    said = page.evaluate("""() => [
+        plain('ValueError: the section path does not cross the mesh'),
+        plain(`KeyError: "'nosuch' is not a variable in this file"`),
+        plain(new TypeError('Failed to fetch')),
+        plain('t2m \\u00b7 34 ms')]""")
+    assert said[0] == "the section path does not cross the mesh"
+    assert said[1] == "'nosuch' is not a variable in this file"
+    assert "has it stopped" in said[2]
+    assert said[3] == "t2m · 34 ms"
+
+
+def test_a_focused_slider_moves_itself_not_time(page):
+    t0 = page.evaluate("() => +document.querySelector('#time').value")
+    page.focus("#zoom")
+    z0 = page.evaluate("() => +document.querySelector('#zoom').value")
+    page.keyboard.press("ArrowRight")
+    page.wait_for_timeout(200)
+    assert page.evaluate("() => +document.querySelector('#time').value") == t0
+    assert page.evaluate("() => +document.querySelector('#zoom').value") != z0
+
+
+def test_the_point_panel_stays_on_the_map_after_its_chart_grows(page):
+    page.set_viewport_size({"width": 1280, "height": 720})
+    try:
+        page.evaluate("() => { const b = boxOf(view);"
+                      " ptOpen(view.clon, view.clat - 0.3*(b[3]-b[2]),"
+                      " {lon: view.clon, lat: view.clat, cell: 0, value: 1}); }")
+        page.evaluate("() => { PT.series = {values: Array.from({length: 40}, (_, i) => i),"
+                      " labels: Array.from({length: 40}, (_, i) => String(i))};"
+                      " $('#ptchart').style.display=''; ptChart(); }")
+        page.wait_for_timeout(300)
+        box = page.evaluate("() => { const b=$('#point').getBoundingClientRect(),"
+                            " s=$('#stage').getBoundingClientRect();"
+                            " return [b.bottom, s.bottom, b.right, s.right]; }")
+        assert box[0] <= box[1] + 0.5 and box[2] <= box[3] + 0.5, box
+    finally:
+        page.evaluate("() => ptClose()")
+        page.set_viewport_size({"width": 1100, "height": 800})

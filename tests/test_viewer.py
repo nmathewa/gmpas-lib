@@ -1117,3 +1117,16 @@ def test_the_mpas_viewer_plots_only_a_hovmoller(tmp_path):
             v.plot("areaCell", 0, 0, "contourf", v.home)
     finally:
         v.close()
+
+
+def test_the_pages_hold_no_control_characters():
+    """The pages are Python strings: an escape such as `\\1` meant for a
+    JavaScript regex becomes a control character instead, silently."""
+    import re
+
+    from gmpas.dashboard import _PREPARING
+    from gmpas.prep.layout import page
+    from gmpas.viewer import PAGE
+
+    for text in (PAGE, page("x"), _PREPARING):
+        assert not re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", text)

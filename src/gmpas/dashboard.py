@@ -382,7 +382,9 @@ def _build_in_background(data_path, mesh_path, hfun_path, nx, ny):
                               f" · gradient {d.max_gradient:.4f}", None))
         _install(sources[-1], hfun, sources)
 
-    what = str(data_path if data_path is not None else mesh_path)
+    what = data_path if data_path is not None else mesh_path
+    # what was asked for, as typed: several paths are a list here
+    what = " ".join(map(str, what)) if isinstance(what, (list, tuple)) else str(what)
     warm = Warmup(what)
     page = _PREPARING.replace("__WHAT__", what.replace("&", "&amp;").replace("<", "&lt;"))
     for source in sources[:len(slugs)]:
