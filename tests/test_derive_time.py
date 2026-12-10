@@ -101,5 +101,5 @@ def test_a_cell_missing_in_a_step_is_left_out_of_its_own_result():
 
 def test_a_viewer_that_cannot_reduce_says_so():
     plan = derive.parse("sst.mean('time')", NAMES)
-    with pytest.raises(KeyError, match="for lat/lon files so far, not for an MPAS run"):
+    with pytest.raises(KeyError, match="does not offer fields reduced over time"):
         derive.evaluate(plan, 0, lambda name, step: np.zeros(3))

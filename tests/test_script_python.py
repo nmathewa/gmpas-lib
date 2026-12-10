@@ -684,7 +684,7 @@ def test_a_reduction_that_does_not_parse_says_why(text, says):
     (MONTHLY, 'shade(nope.mean("time"))', "'nope' is not a variable"),
     ({**MONTHLY, "scanning": True}, 'shade(t2m.mean("time"))', "still being read"),
     ({**MONTHLY, "time_statistics": False}, 'shade(t2m.mean("time"))',
-     "for lat/lon files so far, not for an MPAS run"),
+     "does not offer fields reduced over time"),
     ({**MONTHLY, "labels": [f"step {i}" for i in range(36)]},
      'shade(t2m.sel(month=1).mean("time"))', "carry no dates.*pick them by number"),
     ({**MONTHLY, "labels": MONTHLY["labels"][:12] * 3},

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "gmpas"
-version = "0.9.0"
+version = "0.10.0"
 description = "Fast plotting of MPAS output on its own native variable-resolution mesh"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -98,6 +98,9 @@ markers = [
 filterwarnings = [
     # a silent nan/overflow in geometry or masking is a bug, not a warning
     "error::RuntimeWarning",
+    # an invalid escape in the page string is passed on today and an error in
+    # a later Python
+    "error::SyntaxWarning",
     # ...except netCDF4 built against a different numpy ABI, which warns on
     # import and has nothing to do with this package
     "ignore:numpy.ndarray size changed:RuntimeWarning",

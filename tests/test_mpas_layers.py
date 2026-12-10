@@ -7,6 +7,7 @@ it -- the cell under each pixel -- and drawn by `gmpas.layers` on that grid.
 from __future__ import annotations
 
 import io
+import json
 
 import numpy as np
 import pytest
@@ -237,3 +238,129 @@ def test_a_run_s_figure_takes_each_look_and_colorbar_side(viewer, look, side):
                         {"kind": "contour", "var": "skintemp"}]}
     _png(viewer.plot("sst", 0, 0, "layers", (-60, 60, -30, 30), 500, 320,
                      layers=stack))
+
+
+# ----------------------------------------------------------------- presets
+
+PRESET = {"figure": {"projection": "Robinson", "title": "SST and wind"},
+          "layers": [{"kind": "contourf", "var": "sst", "options": {"levels": 8}},
+                     {"kind": "quiver", "u": "u10", "v": "v10"}]}
+
+
+def test_a_preset_applies_unchanged_to_a_run_with_the_same_fields(viewer):
+    assert viewer.bind_preset(json.dumps(PRESET)) == PRESET
+
+
+def test_a_preset_is_renamed_only_where_it_must_be_on_a_run(viewer):
+    upper = json.loads(json.dumps(PRESET).replace('"sst"', '"SST"'))     # SST finds sst
+    got = viewer.bind_preset(upper, {"u10": "v10", "v10": "u10"})        # a mapping wins
+    assert [got["layers"][0]["var"], got["layers"][1]["u"], got["layers"][1]["v"]] == \
+        ["sst", "v10", "u10"]
+    assert got["layers"][0]["options"] == PRESET["layers"][0]["options"]
+    assert got["figure"] == PRESET["figure"]
+
+
+def test_a_preset_names_every_field_the_run_lacks(viewer):
+    from gmpas.layers import MissingVariables
+
+    alien = json.loads(json.dumps(PRESET))
+    alien["layers"][0]["var"], alien["layers"][1]["u"] = "t2m", "uwnd"
+    with pytest.raises(MissingVariables) as err:
+        viewer.bind_preset(alien)
+    assert err.value.missing == ["t2m", "uwnd"]
+    assert set(err.value.choices) >= {"sst", "u10", "v10"}
+
+
+def test_the_page_binds_a_preset_to_a_run_over_http(viewer):
+    import threading
+    import urllib.parse
+    import urllib.request
+
+    from gmpas.viewer import PAGE, _handler, bind
+
+    srv = bind(_handler(viewer, PAGE), 0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        q = urllib.parse.urlencode({"stack": json.dumps(PRESET)})
+        with urllib.request.urlopen(f"http://127.0.0.1:{srv.server_address[1]}"
+                                    f"/api/layers/bind?{q}") as r:
+            assert json.load(r)["stack"] == PRESET
+    finally:
+        srv.shutdown()
+
+
+# ------------------------------------------------- a GIF of a run's layers
+
+@pytest.fixture(scope="module")
+def steps_run(tmp_path_factory):
+    """Three steps of a run whose field drifts, so an open colour range would
+    move from frame to frame."""
+    from conftest import EARTH_RADIUS, write_mesh
+    from gmpas.viewer import Viewer
+
+    folder = tmp_path_factory.mktemp("steps")
+    rng = np.random.default_rng(1)
+    lon = rng.uniform(-180, 180, 400)
+    lat = np.degrees(np.arcsin(rng.uniform(-1, 1, 400)))
+    base = folder / "mesh.tmp"
+    write_mesh(base, list(zip(lon, lat, strict=True)),
+               areas=np.full(400, 0.85 * 4 * np.pi * EARTH_RADIUS ** 2 / 400))
+    with xr.open_dataset(base) as ds:
+        mesh = ds.load()
+    base.unlink()
+    for step in range(3):
+        ds = mesh.copy(deep=True)
+        ds["sst"] = (("Time", "nCells"), (lat + 10.0 * step)[None])
+        ds["mslp"] = (("Time", "nCells"), (1000.0 + lon / 10 + step)[None])
+        ds.to_netcdf(folder / f"history.2012-01-0{step + 1}_00.00.00.nc")
+    v = Viewer(folder, nx=300, ny=150)
+    yield v
+    v.close()
+
+
+def test_a_gif_of_a_runs_layers_has_a_frame_per_step(steps_run):
+    from PIL import Image
+
+    stack = {"layers": [{"kind": "contourf", "var": "sst"},
+                        {"kind": "contour", "var": "mslp"}]}
+    gif = steps_run.gif("sst", 0, (-90, 90, -45, 45), "viridis", None, None, None, None,
+                        kind="layers", layers=stack)
+    assert Image.open(io.BytesIO(gif)).n_frames == 3
+
+
+def test_a_gif_freezes_a_runs_colour_ranges_and_contour_values(steps_run):
+    import matplotlib.pyplot as plt
+
+    from gmpas import layers as L
+    from gmpas.viewer import _MeshOnGrid
+
+    extent = (-90.0, 90.0, -45.0, 45.0)
+    grid = _MeshOnGrid(steps_run, extent, 300, 150)
+    stack = steps_run.layer_stack({"layers": [
+        {"kind": "contourf", "var": "sst", "options": {"levels": 6}},
+        {"kind": "contour", "var": "mslp"},
+        {"kind": "contourf", "var": "sst", "options": {"levels": "0, 50, 300"}}]}, "sst")
+    frozen = L.freeze_ranges(grid, stack, 0, extent)
+    assert "vmin" in frozen["layers"][0]["options"]
+    assert "vmin" not in frozen["layers"][2]["options"]        # explicit levels win
+    levels = []
+    for step in (0, 2):
+        fig = plt.figure()
+        try:
+            ax = L.draw(grid, fig, frozen, step, 0, extent)
+            levels.append([list(c.levels) for c in ax.collections if hasattr(c, "levels")])
+        finally:
+            plt.close(fig)
+    assert levels[0] == levels[1]
+
+
+def test_a_gif_of_layers_needs_more_than_one_step(viewer):
+    with pytest.raises(ValueError, match="only one step"):
+        viewer.gif("sst", 0, (-60, 60, -30, 30), "viridis", None, None, None, None,
+                   kind="layers")
+
+
+def test_a_gif_of_a_plot_not_drawn_per_step_is_refused(steps_run):
+    with pytest.raises(ValueError, match="not drawn per step"):
+        steps_run.gif("sst", 0, (-60, 60, -30, 30), "viridis", None, None, None, None,
+                      kind="hovmoller")

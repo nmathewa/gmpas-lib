@@ -176,8 +176,8 @@ def evaluate(plan: tuple, time: int, read: Callable[[str, int], np.ndarray],
             return read(what, time)
         if isinstance(what, tuple):
             if reduce is None:
-                raise KeyError(f"{what[4]}: a field reduced over time is for "
-                               f"lat/lon files so far, not for an MPAS run")
+                raise KeyError(f"{what[4]}: this file does not offer fields "
+                               f"reduced over time")
             return reduce(what)
         return what
 

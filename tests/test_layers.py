@@ -99,9 +99,9 @@ def test_the_mpas_viewer_draws_layers_from_its_own_mesh(tmp_path):
     from gmpas.viewer import Viewer
 
     # layers reach an MPAS run through the cell under each pixel
-    # (viewer._MeshOnGrid, tests/test_mpas_layers.py), not through this
-    # module's lat/lon reader; presets are still lat/lon only
-    assert hasattr(Viewer, "layer_stack") and not hasattr(Viewer, "bind_preset")
+    # (viewer._MeshOnGrid, tests/test_mpas_layers.py); a run takes presets
+    # too, and the page's preset route is offered to whatever has them
+    assert hasattr(Viewer, "layer_stack") and hasattr(Viewer, "bind_preset")
 
 
 def test_an_unlisted_option_is_passed_on_and_a_near_miss_is_not():

@@ -30,6 +30,7 @@ import sys
 import threading
 import time as _time
 import webbrowser
+from collections import OrderedDict
 from contextlib import nullcontext as _nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -63,6 +64,15 @@ CMAPS = ["viridis", "plasma", "magma", "cividis", "turbo",
 #: that would outlast the person who clicked.
 MAX_SERIES_STEPS = 20000
 
+#: a field reduced over time that reads more than this is asked about first,
+#: and then read as a job with progress (`reduce_progress`); smaller ones are
+#: read when drawn. The same names and values as the lat/lon viewer's.
+REDUCE_ASK_BYTES = 1 << 30
+#: how many reduced fields are kept (each is one float64 value per cell)
+REDUCED_KEPT = 8
+#: a figure-per-frame GIF renders each step through matplotlib (~0.3 s each)
+GIF_FIGURE_FRAMES = 1000
+
 #: Deprecated: view caches are bounded by bytes now, not by entry count -- see
 #: `cache.view_budget` and GMPAS_VIEW_CACHE_MB. A count only bounds memory
 #: while entry size is fixed, and these entries scale with the browser window:
@@ -80,9 +90,13 @@ KIND_CAPS = {
     # MPAS only: a vertical section along a path, native cells and levels
     "section": {"colour": True, "options": False, "pan": False, "frames": False,
                 "probe": False, "gif": False, "data": True},
-    # a figure of layers; every layer carries its own colours
+    # the cells in view, counted by value: a figure, not a map
+    "hist": {"colour": False, "options": False, "pan": False, "frames": False,
+             "probe": False, "gif": False, "data": False},
+    # a figure of layers; every layer carries its own colours. A GIF draws a
+    # figure per step with the colour ranges frozen from the first
     "layers": {"colour": False, "options": False, "pan": False, "frames": False,
-               "probe": False, "gif": False, "data": False},
+               "probe": False, "gif": True, "data": False},
 }
 
 def _extreme(values, inside, lon, lat, what: str) -> dict:
@@ -510,6 +524,11 @@ class Viewer:
         self._jobs = _jobs.Jobs(name="gmpas-series")
         # Hovmöllers read every step; see hovmoller_progress
         self._hov_jobs = _jobs.Jobs(name="gmpas-hovmoller")
+        # fields reduced over time, one value per cell, by (term, level, steps)
+        self._reduced_fields: OrderedDict = OrderedDict()
+        self._reduced_lock = threading.Lock()
+        # big reductions over time, run once they are confirmed (reduce_progress)
+        self._reduce_jobs = _jobs.Jobs(name="gmpas-reduce")
 
     # -- variables -------------------------------------------------------
 
@@ -548,7 +567,7 @@ class Viewer:
             if not out[-1]["static"]:
                 out[-1]["spatial"] = True
                 out[-1]["kinds"] = ["map", "hovmoller"] + (
-                    ["section"] if out[-1]["levels"] > 1 else []) + ["layers"]
+                    ["section"] if out[-1]["levels"] > 1 else []) + ["layers", "hist"]
         out.sort(key=lambda v: (v["static"], v["name"]))
         first = self.series.files[0].name
         title = (first if self.series.n_files == 1
@@ -566,6 +585,8 @@ class Viewer:
             # as xarray would -- `.isel(Time=3)`
             "time_dim": time_dim,
             "scanning": self.series.scanning,
+            # a field may be reduced over time (`_reduced`): sst.mean('time')
+            "time_statistics": True,
             "home": list(self.home),
             "nx": self.nx,
             "ny": self.ny,
@@ -578,7 +599,8 @@ class Viewer:
             "kind_labels": {"map": "map (native mesh)",
                             "hovmoller": "Hovmöller (time × lon, area-weighted)",
                             "section": "vertical section along a path",
-                            "layers": "layers (composite)"},
+                            "layers": "layers (composite)",
+                            "hist": "histogram (cells in view, unweighted)"},
             "kind_caps": KIND_CAPS,
             "layer_schema": _layers.schema(),
             # a layer may be an expression of fields: `values` computes those
@@ -681,7 +703,113 @@ class Viewer:
             return str(attrs.get("units", ""))
 
         plan = _derive.parse(expr, self.plottable_cell_vars())
-        return _derive.evaluate(plan, time, read, about=about)
+        return _derive.evaluate(plan, time, read,
+                                reduce=lambda term: self._reduced(term, level),
+                                about=about)
+
+    # -- fields reduced over time: sst.mean('time') -------------------------
+
+    def _term_cost(self, term: tuple) -> tuple[int, int]:
+        """(steps, bytes) a term reads: every step it picks, every cell, at the
+        file's own precision."""
+        steps = _derive.steps_for(term[3], self.series.labels)
+        item = np.dtype(self.series.dataarray(term[1], 0).dtype).itemsize
+        return len(steps), len(steps) * int(self.mesh.n_cells) * item
+
+    def reduce_cost(self, var: str, level: int) -> dict:
+        """What drawing `var` would read for its fields reduced over time that
+        are not built yet: {"steps", "bytes", "done"}."""
+        try:
+            plan = _derive.parse(var, self.plottable_cell_vars())
+        except KeyError:
+            return {"steps": 0, "bytes": 0, "done": True}
+        steps = size = 0
+        for term in _derive.terms(plan):
+            if (term[4], int(level), len(self.series)) in self._reduced_fields:
+                continue
+            n, b = self._term_cost(term)
+            steps, size = steps + n, size + b
+        return {"steps": steps, "bytes": size, "done": steps == 0}
+
+    def reduce_progress(self, var: str, level: int, go: bool = False) -> dict:
+        """Where building `var`'s reductions over time stands: "done", "ask"
+        (bigger than REDUCE_ASK_BYTES and not confirmed, with what it would
+        read), or "running" with [steps read, steps]. `go` confirms and
+        starts it as a job; polling it never blocks."""
+        if self.series.scanning:
+            raise ValueError("this run's time axis is still being read; ask again "
+                             "in a moment")
+        try:
+            cost = self.reduce_cost(var, level)
+        except KeyError as exc:
+            raise ValueError(str(exc.args[0])) from None
+        if cost["done"]:
+            return {"state": "done"}
+        if cost["bytes"] >= REDUCE_ASK_BYTES and not go:
+            return {"state": "ask", "steps": cost["steps"], "bytes": cost["bytes"]}
+        terms = _derive.terms(_derive.parse(var, self.plottable_cell_vars()))
+
+        def work(progress, cancel, publish=None):
+            done = 0
+            for term in terms:
+                n = self._term_cost(term)[0]
+                self._reduced(term, level, progress=lambda i, d=done: progress(d + i),
+                              cancel=cancel, confirmed=True)
+                done += n
+            return True
+
+        return self._reduce_jobs.progress(("reduce", var, int(level), len(self.series)),
+                                          cost["steps"], work)
+
+    def reduce_cancel(self, var: str, level: int) -> bool:
+        """Stop building `var`'s reductions: the user moved on."""
+        return self._reduce_jobs.cancel(("reduce", var, int(level), len(self.series)))
+
+    def _reduced(self, term: tuple, level: int, progress=None, cancel=None,
+                 confirmed: bool = False) -> np.ndarray:
+        """A field reduced over time (`derive.reduced`): one float64 value per
+        cell, from the steps its picks select. Read one step at a time
+        without keeping them, so it costs two fields of memory however many
+        steps it covers; built once for a term and level, and kept.
+
+        One bigger than REDUCE_ASK_BYTES is built only `confirmed`, as the job
+        `reduce_progress` starts, which passes `progress(steps read)` and a
+        `cancel` event checked between steps."""
+        _, name, how, picks, text = term
+        if self.series.scanning:
+            raise ValueError("this run's time axis is still being read; ask again "
+                             "in a moment")
+        try:
+            steps = _derive.steps_for(picks, self.series.labels)
+        except KeyError as exc:
+            raise ValueError(f"{text}: {exc.args[0]}") from None
+        key = (text, int(level), len(self.series))
+        with self._reduced_lock:
+            got = self._reduced_fields.get(key)
+            if got is not None:
+                self._reduced_fields.move_to_end(key)
+                return got
+        if not confirmed:
+            n, size = self._term_cost(term)
+            if size >= REDUCE_ASK_BYTES:
+                raise ValueError(f"{text} reads {n:,} steps, about {size / 2**30:.1f} "
+                                 f"GB: it runs once it is confirmed")
+
+        def each():
+            for i, step in enumerate(steps):
+                if cancel is not None and cancel.is_set():
+                    raise _jobs.Cancelled()
+                yield self.series.values(name, step=step, level=level,
+                                         sel=self._pins(name), keep=False)
+                if progress is not None:
+                    progress(i + 1)
+        got = _derive.accumulate(how, each())
+        got.setflags(write=False)            # shared by every reader of the view
+        with self._reduced_lock:
+            self._reduced_fields[key] = got
+            while len(self._reduced_fields) > REDUCED_KEPT:
+                self._reduced_fields.popitem(last=False)
+        return got
 
     #: the handler forwards a colour parameter only to a viewer that has this,
     #: and returns the bar it produces as the X-Colorbar header
@@ -732,19 +860,25 @@ class Viewer:
             st = Style.preset(style)
             return self._render_section(var, time, extent, cmap, vmin, vmax,
                                         extra.get("sec"), st.figsize, st.dpi)
-        if var not in self.plottable_cell_vars():
-            raise ValueError(
-                f"{var!r} is a derived expression -- figure export needs a "
-                f"real field's attrs (units, long_name) for its label and "
-                f"title, which a derived variable doesn't have. Export the "
-                f"underlying variable(s) instead."
-            )
-        da = self.series.dataarray(var, time)
+        if kind == "hist":
+            st = Style.preset(style)
+            return self._render_hist(var, time, level, extent, st.figsize, st.dpi)
+        if kind == "layers":
+            st = Style.preset(style)
+            return self._render_layers(var, time, level, extent, extra.get("layers"),
+                                       int(st.figsize[0] * st.dpi),
+                                       int(st.figsize[1] * st.dpi))
         values = self.values(var, time, level)
-        label = _data.field_label(da)
         title = f"{var} — {self.series.labels[time]}"
-        if int(da.sizes.get("nVertLevels", 1)) > 1:
-            title += f"  (level {level})"
+        if var in self.plottable_cell_vars():
+            da = self.series.dataarray(var, time)
+            label = _data.field_label(da)
+            if int(da.sizes.get("nVertLevels", 1)) > 1:
+                title += f"  (level {level})"
+        else:
+            # an expression of fields -- an anomaly, a reduction over time --
+            # is labelled as written; its units are whatever the terms make
+            label = var
 
         # the exported figure is drawn by matplotlib, not by the fast map's
         # encoder, so the options become a colormap and a norm here
@@ -777,13 +911,20 @@ class Viewer:
         return _colour.centred(lo, hi, colour, vmin, vmax)
 
     def gif(self, var, level, extent, cmap, vmin, vmax, nx, ny, fps=8, colour=None,
-            **_):
+            kind="map", layers=None, **_):
         """Every timestep as one animated GIF.
 
-        Frames are already palette images, which is exactly what GIF wants, so
-        this is a re-container rather than a re-encode.
+        Map frames are already palette images, which is exactly what GIF
+        wants, so this is a re-container rather than a re-encode. A figure of
+        layers is drawn per step instead (`_layers_gif`).
         """
         from PIL import Image
+
+        if kind == "layers":
+            return self._layers_gif(var, level, extent, layers, fps)
+        if kind != "map":
+            raise ValueError(f"a GIF steps through time, and a {kind} is not drawn "
+                             f"per step -- export a figure instead")
 
         # Encoding a PNG per step and decoding it straight back looks like
         # waste, and a version that built the palette image directly was tried
@@ -801,6 +942,36 @@ class Viewer:
         frames[0].save(buf, format="GIF", save_all=True, append_images=frames[1:],
                        duration=max(20, int(1000 / max(fps, 1))), loop=0,
                        disposal=2, transparency=255)
+        return buf.getvalue()
+
+    def _layers_gif(self, var, level, extent, layers, fps) -> bytes:
+        """A figure of layers per step, each layer's open colour range frozen
+        from the first step (`layers.freeze_ranges`), so a colour means one
+        value in every frame -- the lat/lon viewer's rule."""
+        from PIL import Image
+
+        from .style import Style
+
+        n = len(self.series)
+        if n < 2:
+            raise ValueError("a GIF steps through time, and there is only one step")
+        if n > GIF_FIGURE_FRAMES:
+            raise ValueError(
+                f"{n} steps would be {n} matplotlib figures (~{n * 0.3 / 60:.0f} min); "
+                f"a layers GIF is limited to {GIF_FIGURE_FRAMES}. Open fewer files, "
+                f"or use the map kind.")
+        st = Style.preset("notebook")
+        width, height = int(st.figsize[0] * 80), int(st.figsize[1] * 80)
+        frozen = _layers.freeze_ranges(_MeshOnGrid(self, extent, width, height),
+                                       self.layer_stack(layers, var), level, extent)
+        frames = []
+        for step in range(n):
+            png = self._render_layers(var, step, level, extent, frozen, width, height)
+            frames.append(Image.open(io.BytesIO(png)).convert("RGB")
+                          .convert("P", palette=Image.ADAPTIVE))
+        buf = io.BytesIO()
+        frames[0].save(buf, format="GIF", save_all=True, append_images=frames[1:],
+                       duration=max(20, int(1000 / max(fps, 1))), loop=0, disposal=2)
         return buf.getvalue()
 
     def netcdf(self, var, time, level, extent, nx, ny, colour=None, kind="map",
@@ -862,6 +1033,7 @@ class Viewer:
         """
         self._jobs.stop()
         self._hov_jobs.stop()
+        self._reduce_jobs.stop()
         self.series.close()
 
     # -- Hovmöller on the native mesh: see gmpas.native ---------------------
@@ -956,10 +1128,61 @@ class Viewer:
         if kind == "layers":
             return self._render_layers(var, time, level, extent, _.get("layers"),
                                        width, height)
+        if kind == "hist":
+            return self._render_hist(var, time, level, extent,
+                                     (width / 100, height / 100), 100)
         if kind != "hovmoller":
             raise ValueError(f"the MPAS viewer has no {kind!r} plot")
         return self._render_hovmoller(var, level, extent, cmap, vmin, vmax, hov,
                                       (width / 100, height / 100), 100, meta)
+
+    # -- a histogram of the cells in view ------------------------------------
+
+    def _in_view(self, values, extent) -> np.ndarray:
+        """Which cells have their centre in `extent` and a value: the cells a
+        question or a histogram of the view is about."""
+        w, e, s, n = (float(v) for v in extent)
+        lon = np.asarray(self.mesh.lon_cell)
+        lat = np.asarray(self.mesh.lat_cell)
+        inside = (lat >= s) & (lat <= n) & np.isfinite(values)
+        if e - w < 360.0:
+            inside &= ((lon - w) % 360.0) <= (e - w)
+        return inside
+
+    def _render_hist(self, var, time, level, extent, figsize, dpi) -> bytes:
+        """The values of the cells in view, counted as xarray's `.plot.hist`
+        counts them: one count per cell, whatever its area. On a mesh whose
+        cells vary in size the fine region counts for more than its area, and
+        the figure says so."""
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        import xarray as xr
+
+        values = np.asarray(self.values(var, time, level), dtype=np.float64)
+        inside = self._in_view(values, extent)
+        if not inside.any():
+            raise ValueError("there is no data in this view")
+        attrs = {}
+        if var in self.plottable_cell_vars():
+            attrs = {k: v for k, v in self.series.dataarray(var, time).attrs.items()
+                     if k in ("units", "long_name")}
+        da = xr.DataArray(values[inside], dims="nCells", name=var, attrs=attrs)
+        fig = plt.figure(figsize=figsize, dpi=dpi, layout="constrained")
+        try:
+            ax = fig.add_subplot()
+            da.plot.hist(ax=ax)
+            ax.set_title(f"{var} — {self.series.labels[time]}")
+            area = np.asarray(self.mesh.area_cell)[inside]
+            note = f"{int(inside.sum()):,} cells in view, each counted once"
+            if area.size and np.ptp(area) > 1e-6 * float(area.max()):
+                note += "; the cells differ in area and are not weighted by it"
+            fig.text(0.01, 0.005, note, fontsize=7, color="0.35", ha="left", va="bottom")
+            buf = io.BytesIO()
+            fig.savefig(buf, format="png", dpi=dpi)
+            return buf.getvalue()
+        finally:
+            plt.close(fig)
 
     # -- a figure of layers: fields and winds over one another ----------------
 
@@ -983,6 +1206,15 @@ class Viewer:
                 return False
             return True
         return _layers.clean(stack, names, counts, derived)
+
+    def bind_preset(self, stack, mapping: dict | None = None) -> dict:
+        """A saved layer preset fitted to this run -- see `layers.bind`: its
+        names kept, mapped, or matched case-insensitively, and anything the
+        run lacks named in one refusal."""
+        names = self._spatial_vars()
+        counts = {v: self._level_span(self.series.dataarray(v, 0)) for v in names}
+        mapped, _ = _layers.bind(stack, names, counts, mapping)
+        return mapped
 
     def _render_layers(self, var, time, level, extent, layers, width, height) -> bytes:
         import matplotlib
@@ -1065,13 +1297,9 @@ class Viewer:
         """The largest (or smallest) value among the cells in `extent`, and
         the cell that holds it: {value, cell, lon, lat, cells}."""
         values = np.asarray(self.values(var, time, level), dtype=np.float64)
-        w, e, s, n = (float(v) for v in extent)
-        lon = np.asarray(self.mesh.lon_cell)
-        lat = np.asarray(self.mesh.lat_cell)
-        inside = (lat >= s) & (lat <= n) & np.isfinite(values)
-        if e - w < 360.0:
-            inside &= ((lon - w) % 360.0) <= (e - w)
-        return _extreme(values, inside, lon, lat, what)
+        inside = self._in_view(values, extent)
+        return _extreme(values, inside, np.asarray(self.mesh.lon_cell),
+                        np.asarray(self.mesh.lat_cell), what)
 
     def profile_at_point(self, lon, lat, var, time) -> dict:
         """The clicked cell's column: its value on every level, at one step."""
@@ -3444,7 +3672,7 @@ $("#colourReset").onclick=()=>{
 // page polls, with the bar across the map showing how far it has got.
 let reducePoll=null, reduceKey=null;
 const REDUCE_YES={};
-const REDUCES=/\.(mean|max|min)\(/;
+const REDUCES=/\\.(mean|max|min)\\(/;
 function reduceBar(frac){
   const b=$("#reducebar");
   b.style.display = frac==null ? "none" : "block";

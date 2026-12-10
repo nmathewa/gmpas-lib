@@ -783,7 +783,7 @@ class Series:
             return ds[var]
 
     def values(self, var: str, step: int = 0, level: int = 0,
-               sel: dict[str, int] | None = None) -> np.ndarray:
+               sel: dict[str, int] | None = None, keep: bool = True) -> np.ndarray:
         """One field at one step in the series, as a flat per-element array.
 
         Re-rendering the same (var, step, level, sel) -- a colormap or range
@@ -804,6 +804,9 @@ class Series:
         inside the lock along with the cache lookup, not after it -- the
         returned array is a plain, fully detached numpy array, so nothing
         else needs to hold the lock once this returns.
+
+        `keep=False` reads without remembering: a reduction over time passes
+        each step once, and keeping them would push out what the map shows.
         """
         # sel joins the key: the same (var, step, level) at two different
         # months is two different fields, and a key that ignored it would
@@ -819,7 +822,8 @@ class Series:
             if var not in ds:
                 raise KeyError(f"{var!r} not in {path.name}")
             arr = select(ds[var], time=local, level=level, sel=sel)
-            self._remember(key, arr)
+            if keep:
+                self._remember(key, arr)
             return arr
 
     def at_cell(self, var: str, cell: int, level: int = 0,

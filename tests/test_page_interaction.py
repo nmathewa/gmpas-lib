@@ -516,3 +516,60 @@ def test_a_large_gif_is_asked_about_before_it_is_built(page):
         page.remove_listener("request", on_request)
 
 
+
+
+@pytest.fixture
+def monthly_run_page(tmp_path, page):
+    """An MPAS run of six monthly history files, on its own page."""
+    from conftest import write_mesh
+    from gmpas.viewer import PAGE, Viewer, _handler, bind
+
+    rng = np.random.default_rng(5)
+    lon = rng.uniform(-180, 180, 300)
+    lat = np.degrees(np.arcsin(rng.uniform(-1, 1, 300)))
+    areas = np.full(lon.size, 0.85 * 4 * np.pi * 6371229.0 ** 2 / lon.size)
+    base = tmp_path / "mesh.tmp"
+    write_mesh(base, list(zip(lon, lat, strict=True)), areas=areas)
+    with xr.open_dataset(base) as ds:
+        mesh = ds.load()
+    for m in range(6):
+        ds = mesh.copy(deep=True)
+        ds["sst"] = (("Time", "nCells"), (20.0 + m + 0.01 * lat)[None], {"units": "degC"})
+        ds.to_netcdf(tmp_path / f"history.2012-{m + 1:02d}-01_00.00.00.nc")
+    viewer = Viewer(tmp_path, nx=300, ny=150)
+    srv = bind(_handler(viewer, PAGE), 0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    pg = page.context.browser.new_page(viewport={"width": 1100, "height": 800})
+    pg.goto(f"http://127.0.0.1:{srv.server_address[1]}/", wait_until="networkidle")
+    pg.wait_for_function("() => M && !M.scanning && cur", timeout=30000)
+    yield pg, viewer
+    pg.close()
+    srv.shutdown()
+    viewer.close()
+
+
+def test_a_big_reduction_on_a_run_is_confirmed_then_read(monthly_run_page, monkeypatch):
+    from gmpas import viewer as module
+
+    pg, viewer = monthly_run_page
+    monkeypatch.setattr(module, "REDUCE_ASK_BYTES", 1000)
+    asked = []
+    pg.once("dialog", lambda d: (asked.append(d.message), d.accept()))
+    pg.evaluate("""() => scriptRun('var = sst.mean("time")')""")
+    pg.wait_for_function("() => document.querySelector('#reducebar').style.display"
+                         " === 'none' && lastRange", timeout=30000)
+    assert asked and "reads 6 steps" in asked[0]
+    assert viewer.reduce_cost("sst.mean('time')", 0)["done"]
+    assert pg.evaluate("() => cur.name") == "sst.mean('time')"
+
+
+def test_a_big_reduction_on_a_run_declined_reads_nothing(monthly_run_page, monkeypatch):
+    from gmpas import viewer as module
+
+    pg, viewer = monthly_run_page
+    monkeypatch.setattr(module, "REDUCE_ASK_BYTES", 1000)
+    pg.once("dialog", lambda d: d.dismiss())
+    pg.evaluate("""() => scriptRun('var = sst.max("time")')""")
+    pg.wait_for_function("() => /not read/.test(document.body.innerText)", timeout=15000)
+    assert not viewer.reduce_cost("sst.max('time')", 0)["done"]
+    assert viewer._reduce_jobs.running() == 0

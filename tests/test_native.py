@@ -163,7 +163,7 @@ def viewer(run):
 
 def test_a_time_varying_field_offers_the_hovmoller(viewer):
     rows = {r["name"]: r for r in viewer.describe()["variables"]}
-    assert rows["t2m"]["kinds"] == ["map", "hovmoller", "layers"]
+    assert rows["t2m"]["kinds"] == ["map", "hovmoller", "layers", "hist"]
     assert "kinds" not in rows["areaCell"]                     # static: no time axis
 
 

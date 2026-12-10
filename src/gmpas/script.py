@@ -1199,8 +1199,8 @@ def _plan(expr: str, variables: dict, meta: dict, what: str) -> None:
         raise ScriptError(f"{what}: {exc.args[0]}") from None
     for term in _derive.terms(plan):
         if not meta.get("time_statistics"):
-            raise ScriptError(f"{what}: {term[4]}: a field reduced over time is "
-                              f"for lat/lon files so far, not for an MPAS run")
+            raise ScriptError(f"{what}: {term[4]}: this file does not offer fields "
+                              f"reduced over time")
         if meta.get("scanning"):
             raise ScriptError(f"{what}: this run's time axis is still being read; "
                               f"ask again in a moment")
