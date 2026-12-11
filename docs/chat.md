@@ -79,7 +79,7 @@ You can also use the optional LLM-based chat tool.
 
 To install:
 ```bash
-pip install "gmpas[chat]"
+pip install "git+https://github.com/nmathewa/gmpas-lib@chat#subdirectory=packages/gmpas-chat"
 ```
 
 <video width="100%" autoplay loop muted playsinline controls>
