@@ -81,6 +81,12 @@ class BuildCache:
                 return self._items[key]
         return None
 
+    def discard(self, key) -> None:
+        """Forget `key`'s value, if it is there."""
+        with self._lock:
+            if key in self._items:
+                self._bytes -= int(self._measure(self._items.pop(key)))
+
     def get(self, key, build):
         """Return `cache[key]`, calling `build()` at most once per key.
 
