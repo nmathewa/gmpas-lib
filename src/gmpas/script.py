@@ -1188,10 +1188,15 @@ def _plan(expr: str, variables: dict, meta: dict, what: str) -> None:
     try:
         plan = _derive.parse(expr, variables)
     except KeyError as exc:
-        words = re.findall(r"[A-Za-z_]\w*", expr)
-        hint = next((h for h in (_near(w, variables) for w in words
-                                 if w not in variables and w not in _FUNCS) if h), "")
-        raise ScriptError(f"{what}: {exc.args[0]}{hint}") from None
+        said = exc.args[0]
+        # an unknown name already comes with the closest names and the list
+        # (derive.unknown); anything else may still be a near miss of one
+        hint = ""
+        if "did you mean" not in said and "Its " not in said:
+            words = re.findall(r"[A-Za-z_]\w*", expr)
+            hint = next((h for h in (_near(w, variables) for w in words
+                                     if w not in variables and w not in _FUNCS) if h), "")
+        raise ScriptError(f"{what}: {said}{hint}") from None
 
     def units_of(arg):
         if isinstance(arg, tuple):            # the level axis, as the pressure

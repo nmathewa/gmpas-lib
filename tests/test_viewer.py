@@ -719,6 +719,27 @@ def test_binding_all_interfaces_outside_a_job_is_reached_directly(monkeypatch):
     assert "<login-node>" not in text          # nothing left to substitute
 
 
+def test_binding_one_address_prints_that_address(monkeypatch):
+    """Bound to one address (a tailnet's), nothing listens on localhost: the
+    banner once printed a tunnel to localhost that could never land."""
+    import getpass
+    import socket
+
+    from gmpas.viewer import reach_lines
+
+    monkeypatch.setattr(socket, "gethostname", lambda: "dec1042")
+    monkeypatch.setattr(getpass, "getuser", lambda: "someone")
+    monkeypatch.setattr(socket, "getfqdn", lambda *a: "dec1042.hpc.example.edu")
+    for var in ("PBS_JOBID", "SLURM_JOB_ID"):
+        monkeypatch.delenv(var, raising=False)
+
+    text = "\n".join(reach_lines("100.84.154.3", 8950, "tok"))
+    assert "http://100.84.154.3:8950/?token=tok" in text
+    assert "ssh -N -L 8950:100.84.154.3:8950 someone@dec1042.hpc.example.edu" in text
+    assert "8950:localhost:8950" not in text
+    assert "http://[fd7a::1]:8950" in "\n".join(reach_lines("fd7a::1", 8950))
+
+
 def test_a_bogus_fqdn_falls_back_to_the_short_name(monkeypatch):
     """getfqdn() answers from /etc/hosts and can be useless.
 

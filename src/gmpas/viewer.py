@@ -2449,6 +2449,19 @@ def _reach_lines(host: str, port: int, token: str | None) -> list[str]:
             f"    then open       http://localhost:{port}{q}",
         ]
 
+    if host not in ("0.0.0.0", "::", ""):
+        # one address (a tailnet's, a LAN's): nothing listens on localhost,
+        # so a tunnel has to land on that address -- and anyone who can
+        # reach it needs no tunnel at all
+        shown = f"[{host}]" if ":" in host else host
+        return [
+            f"listening on {host}:{port} — this address only",
+            f"  open             http://{shown}:{port}{q}",
+            "  from a machine that cannot reach it, run this THERE:",
+            f"      ssh -N -L {port}:{shown}:{port} {user}@{target}",
+            f"    then open       http://localhost:{port}{q}",
+        ]
+
     return [
         f"listening on {host}:{port} — reachable as {target}:{port}",
         "  from your own machine, run this THERE:",
@@ -2712,6 +2725,9 @@ input[type=range]{width:100%;accent-color:var(--accent)}
        padding:12px;min-height:0;overflow:hidden}
 #frame{display:grid;grid-template-columns:auto auto;grid-template-rows:auto auto}
 #plotimg{display:none;max-width:100%;max-height:100%;background:#fff;border-radius:4px}
+/* a plot kind chosen but not drawn yet -- a Hovmöller waiting for "compute",
+   a section for its path -- has no image: show nothing, not a broken one */
+#plotimg:not([src]),#plotimg[src=""]{visibility:hidden}
 /* over a figure the message sits in the top corner: centred it covered the
    title, and at the bottom the x axis */
 #stage.plotting #msg{top:6px;left:auto;right:10px;transform:none}
