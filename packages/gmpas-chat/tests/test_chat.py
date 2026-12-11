@@ -175,8 +175,16 @@ def test_an_empty_or_overlong_request_never_reaches_the_model():
 def test_no_file_means_no_chat(tmp_path, monkeypatch):
     monkeypatch.setenv("GMPAS_CHAT_CONFIG", str(tmp_path / "absent.conf"))
     assert chat.load_config() is None
-    with pytest.raises(chat.ChatError, match="no model is configured"):
+    with pytest.raises(chat.ChatError, match="no model is configured") as err:
         chat.ask("anything", META)
+    assert err.value.kind == "said" and "absent.conf" not in str(err.value)
+
+
+@pytest.mark.parametrize("text", ["", "\n\n", "# no model yet\n"])
+def test_an_empty_file_means_no_chat(tmp_path, text):
+    path = tmp_path / "chat.conf"
+    path.write_text(text)
+    assert chat.load_config(path) is None
 
 
 def test_chat_needs_no_client_package():
@@ -873,6 +881,13 @@ def test_ollama_is_given_a_context_that_fits_the_request():
     assert body["options"]["num_ctx"] == 32768
     _, _, body = chat._request(CFG, "openai", long, tools=False)
     assert "num_ctx" not in str(body)                      # the server's own
+
+
+def test_the_prompt_names_the_hours_of_the_day_the_file_has():
+    """A diurnal pick, .sel(hour=), is only of an hour the steps carry."""
+    assert "the hours of the day here are 0, 6, 12, 18" in chat.system_prompt(META)
+    undated = {**META, "labels": ["step 0", "step 1", "step 2", "step 3"]}
+    assert "hours of the day" not in chat.system_prompt(undated)
 
 
 def test_a_prompt_that_nearly_fills_the_context_is_said(capsys):

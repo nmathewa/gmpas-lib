@@ -150,7 +150,7 @@ async function chatAsk(){
       return; }
     $("#scriptBox").value=d.script;
     a.textContent=d.script.trim();
-    if(d.parsed) chatLine("ran", "read by gmpas itself; no model was asked");
+    if(d.parsed) chatLine("ran", "replied by gmpas");
     // what the view now reads, in xarray: the transcript (gmpas.transcript)
     if(d.ran) chatLine("ran", d.ran.trim()).title="the data this view reads, as xarray";
     const ok=await scriptRun(d.script);

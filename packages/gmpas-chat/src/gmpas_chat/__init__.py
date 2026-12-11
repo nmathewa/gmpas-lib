@@ -155,8 +155,9 @@ def config_path() -> Path:
 
 
 def load_config(path=None) -> dict | None:
-    """The configuration, or None when there is no file. Raises ChatError for
-    a file that is there and cannot be used."""
+    """The configuration, or None when there is no file or it names nothing
+    (empty, or only comments). Raises ChatError for a file that names
+    something and cannot be used."""
     path = Path(path) if path else config_path()
     try:
         text = path.read_text()
@@ -175,6 +176,8 @@ def load_config(path=None) -> dict | None:
             raise ChatError(f"{path}, line {n}: expected one of "
                             f"{', '.join(_KEYS)} = value")
         out[name] = value
+    if not out:
+        return None             # empty, or only comments: no model, as with no file
     provider = out.get("provider", "ollama").lower()
     if provider not in PROVIDERS:
         raise ChatError(f"{path}: provider is one of {', '.join(PROVIDERS)}")
@@ -367,6 +370,11 @@ _OVER_TIME = """\
 A field reduced over time is a field too (draw it, combine it, ask about it):
   sst.sel(month=12).mean("time")           every December, averaged
   sst.sel(season="DJF").mean("time")       a season: DJF, MAM, JJA, SON
+  sst.sel(hour=6).mean("time")             one hour of the day, as the time
+                                           labels give it (UTC in MPAS output);
+                                           a diurnal composite. For a local hour,
+                                           pick the labels' hour nearest to it
+                                           and say which in a # comment
   sst.sel(year=2012).max("time")           also .min("time"); month and year
                                            take a list: month=[6, 7, 8]
   sst.sel(time="2012").mean("time")        a date, as far as it is given
@@ -375,7 +383,9 @@ A field reduced over time is a field too (draw it, combine it, ask about it):
   sst.mean("time")                         every step
   An anomaly is a field minus its mean: sst - sst.sel(month=12).mean("time").
   One step by its date needs no reduction: sst.sel(time="2012-12").
-  Reduce a field of the file, then combine: not (a - b).mean("time").
+  A derived field is computed at each step, then reduced:
+  hypot(u, v).mean("time") is the mean wind speed, which differs from
+  hypot(u.mean("time"), v.mean("time")), the speed of the mean wind.
 """
 
 
@@ -437,6 +447,10 @@ def _have_metpy() -> bool:
     return importlib.util.find_spec("metpy") is not None
 
 
+#: the hour of a dated step label, "2012-02-01 06:00"
+_HOUR = re.compile(r"^\d{1,5}-\d{1,2}-\d{1,2}[ T](\d{1,2})")
+
+
 def system_prompt(meta: dict) -> str:
     """What the model is told: the task, the language, and the open file."""
     line = _field_line
@@ -448,6 +462,9 @@ def system_prompt(meta: dict) -> str:
             f"0 to {max(steps - 1, 0)}"
     if labels:
         times += f"; the first is {labels[0]}, the last {labels[-1]}"
+        hours = sorted({int(h[1]) for h in map(_HOUR.match, labels) if h})
+        if hours and len(hours) < 24:
+            times += f"; the hours of the day here are {', '.join(map(str, hours))}"
     home = meta.get("home")
     where = (f"The data covers longitude {home[0]:g} to {home[1]:g} and latitude "
              f"{home[2]:g} to {home[3]:g}; give regions in that longitude range.\n"
@@ -1031,8 +1048,9 @@ def _ask(text: str, meta: dict, current: str = "", cfg: dict | None = None,
         cfg = load_config()
     if cfg is None:
         # with no model, the requests gmpas reads itself are still answered
-        raise ChatError(f"gmpas did not read this alone ({'; '.join(unread)}) and no "
-                        f"model is configured to ask; write {config_path()}", kind="said")
+        raise ChatError(f"gmpas could not read this itself ({'; '.join(unread)}), and "
+                        f"no model is configured to ask: name one in the model form "
+                        f"below", kind="said")
     asked = text if not current.strip() else \
         f"The view now:\n{current.strip()}\n\nRequest: {text}"
     for named in (_named_places(text), _named_levels(text, meta), _named_features(text)):
