@@ -653,3 +653,13 @@ def test_an_exported_figure_takes_the_range_on_screen(page):
     q = parse_qs(urlparse(asked[-1]).query)
     assert float(q["vmin"][0]) == pytest.approx(lo)
     assert float(q["vmax"][0]) == pytest.approx(hi)
+
+
+def test_a_plot_kind_not_drawn_yet_shows_no_broken_image(page):
+    """Choosing a Hovmöller shows its form; until "compute" there is no image,
+    and the page once showed the browser's broken-image icon in its place."""
+    page.evaluate("() => { const i = document.querySelector('#plotimg');"
+                  " i.removeAttribute('src'); }")
+    shown = page.evaluate(
+        "() => getComputedStyle(document.querySelector('#plotimg')).visibility")
+    assert shown == "hidden"
