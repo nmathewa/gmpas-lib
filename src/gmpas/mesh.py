@@ -19,8 +19,11 @@ import hashlib
 import json
 import os
 import shutil
+import socket
+import stat
 import sys
 import tempfile
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -551,6 +554,50 @@ def _hold_chunks(var, block: int) -> None:
                             preemption=1.0)
 
 
+#: a partial build from another machine, whose builder cannot be asked
+#: whether it still runs, is taken as abandoned past this age
+PARTIAL_STALE_S = 24 * 3600
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True                           # someone else's, and running
+    return True
+
+
+def _sweep_partials(cache: Path) -> None:
+    """Remove what killed builds of `cache` left behind.
+
+    The cleanup in `_build_to_dir` cannot run when the builder is killed
+    outright -- SIGKILL, as a login node's memory limit sends -- and each
+    attempt has a folder of its own, so without this they pile up, a few GB
+    each on a big mesh, and count against the next build's free space. Only
+    this user's real folders go, and only once their builder is known to be
+    gone: its process ended on this machine, or, from another machine sharing
+    the folder, older than PARTIAL_STALE_S.
+    """
+    host = socket.gethostname()
+    for tmp in cache.parent.glob(cache.name + ".partial-*"):
+        try:
+            st = tmp.lstat()
+        except OSError:
+            continue
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+            continue                          # a symlink, a file, or not ours
+        try:
+            who_host, who_pid = (tmp / "builder").read_text().split()
+            gone = (not _alive(int(who_pid)) if who_host == host
+                    else time.time() - st.st_mtime > PARTIAL_STALE_S)
+        except (OSError, ValueError):
+            gone = time.time() - st.st_mtime > PARTIAL_STALE_S
+        if gone:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 def _build_to_dir(path: Path, cache: Path, chunk: int = BUILD_CHUNK) -> None:
     """Build geometry a chunk at a time, straight into mapped .npy files.
 
@@ -572,7 +619,10 @@ def _build_to_dir(path: Path, cache: Path, chunk: int = BUILD_CHUNK) -> None:
     # could be raced with a symlink by anyone who can write the cache folder
     # (a shared GMPAS_CACHE_DIR) and the build written wherever it pointed
     cache.parent.mkdir(parents=True, exist_ok=True)
+    _sweep_partials(cache)
     tmp = Path(tempfile.mkdtemp(prefix=cache.name + ".partial-", dir=cache.parent))
+    # who is building it, so a later build can tell an abandoned one
+    (tmp / "builder").write_text(f"{socket.gethostname()} {os.getpid()}\n")
     # mkdtemp makes it 0700; a cache is shared as the umask says, as before
     umask = os.umask(0)
     os.umask(umask)
@@ -765,6 +815,7 @@ def _build_to_dir(path: Path, cache: Path, chunk: int = BUILD_CHUNK) -> None:
     finally:
         nc.close()
 
+    (tmp / "builder").unlink(missing_ok=True)  # a finished cache has no builder
     if cache.is_symlink():
         cache.unlink()                        # never follow one into someone else's folder
     elif cache.exists():
