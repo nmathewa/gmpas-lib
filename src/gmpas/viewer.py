@@ -21,6 +21,7 @@ import getpass
 import gzip
 import hashlib
 import hmac
+import html as _html
 import io
 import ipaddress
 import json
@@ -773,6 +774,10 @@ class Viewer:
         if cost["bytes"] >= REDUCE_ASK_BYTES and not go:
             return {"state": "ask", "steps": cost["steps"], "bytes": cost["bytes"]}
         terms = _derive.terms(_derive.parse(var, self.plottable_cell_vars()))
+        key = ("reduce", var, int(level), len(self.series))
+        # the job's "done" outlives what it built once that has been evicted
+        # (REDUCED_KEPT): not built now means build again, not "done"
+        self._reduce_jobs.cache.discard(key)
 
         def work(progress, cancel, publish=None):
             done = 0
@@ -783,8 +788,7 @@ class Viewer:
                 done += n
             return True
 
-        return self._reduce_jobs.progress(("reduce", var, int(level), len(self.series)),
-                                          cost["steps"], work)
+        return self._reduce_jobs.progress(key, cost["steps"], work)
 
     def reduce_cancel(self, var: str, level: int) -> bool:
         """Stop building `var`'s reductions: the user moved on."""
@@ -1469,6 +1473,29 @@ class _DeadlineReader:
         return getattr(self._raw, name)
 
 
+class _PiecewiseWriter:
+    """The response stream, written a piece at a time.
+
+    The socket's timeout bounds a whole sendall, so one call with a 270 MB
+    export cut a slow client off after `timeout` seconds however steadily it
+    read; written in pieces, the timeout is how long a client may stop
+    reading, which is what it is meant to be."""
+
+    PIECE = 1 << 20
+
+    def __init__(self, raw):
+        self._raw = raw
+
+    def write(self, data) -> int:
+        view = memoryview(data)
+        for i in range(0, len(view), self.PIECE):
+            self._raw.write(view[i:i + self.PIECE])
+        return len(view)
+
+    def __getattr__(self, name):
+        return getattr(self._raw, name)
+
+
 #: connections handled at once; past it a new one is closed at once rather
 #: than given a thread, which counts against the user's process limit
 MAX_CONNECTIONS = 256
@@ -1551,6 +1578,7 @@ class PageHandler(BaseHTTPRequestHandler):
         super().setup()
         self._deadline = _time.monotonic() + self.request_deadline
         self.rfile = _DeadlineReader(self.rfile, self)
+        self.wfile = _PiecewiseWriter(self.wfile)
 
     def _left(self) -> float:
         left = self._deadline - _time.monotonic()
@@ -1558,6 +1586,13 @@ class PageHandler(BaseHTTPRequestHandler):
             raise TimeoutError("the request did not arrive in time")
         self.connection.settimeout(min(left, self.timeout))
         return left
+
+    def send_response(self, *args, **kwargs):
+        # the request is in: the deadline was for reading it. Left on the
+        # socket, it would cut off any answer slower to send than what was
+        # left of it -- a big export down an SSH tunnel -- part way through
+        self.connection.settimeout(self.timeout)
+        super().send_response(*args, **kwargs)
 
     def log_message(self, *a):              # keep the console quiet
         pass
@@ -1588,12 +1623,21 @@ class PageHandler(BaseHTTPRequestHandler):
         if given and hmac.compare_digest(given, token):
             rest = urlencode([(k, v) for k, v in parse_qsl(url.query, keep_blank_values=True)
                               if k != "token"])
-            self.send_response(302)
+            # a page that moves on by itself, not a redirect: a redirect from
+            # a link on another site (mail, a chat) is still that site's
+            # navigation, and the browser holds a Strict cookie back from it;
+            # this page's own move is this site's, and carries it
+            where = _html.escape(url.path + (f"?{rest}" if rest else ""), quote=True)
+            body = (f'<!doctype html><meta http-equiv="refresh" content="0;url={where}">'
+                    f'<a href="{where}">open gmpas</a>\n').encode()
+            self.send_response(200)
             self.send_header("Set-Cookie", f"{name}={token}; Path=/; HttpOnly; "
                                            f"SameSite=Strict")
-            self.send_header("Location", url.path + (f"?{rest}" if rest else ""))
-            self.send_header("Content-Length", "0")
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
             self.end_headers()
+            self.wfile.write(body)
             return False
         body = (b"This gmpas server needs its access link. Open the address gmpas "
                 b"printed when it started -- it ends in ?token=...\n")

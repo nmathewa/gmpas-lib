@@ -55,8 +55,11 @@ def test_without_the_token_nothing_is_served(server):
 
 
 def test_the_printed_address_trades_its_token_for_a_cookie(server):
-    status, headers, _ = _get(server, f"/?token={TOKEN}")
-    assert status == 302 and headers["Location"] == "/"
+    status, headers, body = _get(server, f"/?token={TOKEN}")
+    # a page that moves on by itself, not a 302: a redirect from a link on
+    # another site would not carry the Strict cookie
+    assert status == 200 and b'http-equiv="refresh" content="0;url=/"' in body
+    assert TOKEN.encode() not in body
     from gmpas.viewer import _cookie_name
 
     cookie = headers["Set-Cookie"]
@@ -70,8 +73,8 @@ def test_the_printed_address_trades_its_token_for_a_cookie(server):
 
 
 def test_the_rest_of_the_address_survives_the_trade(server):
-    status, headers, _ = _get(server, f"/api/meta?a=1&token={TOKEN}&b=2")
-    assert status == 302 and headers["Location"] == "/api/meta?a=1&b=2"
+    status, _, body = _get(server, f"/api/meta?a=1&token={TOKEN}&b=2")
+    assert status == 200 and b"url=/api/meta?a=1&amp;b=2" in body
 
 
 def test_every_answer_refuses_framing_sniffing_and_referrers(server):
@@ -280,3 +283,62 @@ def test_a_shrunken_planted_cache_is_built_again(tmp_path, monkeypatch):
     meta.update(n_cells=1, n_edges=1)
     (cache / "meta.json").write_text(json.dumps(meta))
     assert MpasMesh.load(path).lon_cell.shape == (3,)
+
+
+def test_a_slow_reader_gets_the_whole_answer(server, monkeypatch):
+    """The request's deadline and the socket's timeout once bounded the whole
+    answer: a big export down a slow tunnel stopped part way, with no error."""
+    import socket
+    import time
+
+    from gmpas import viewer
+
+    monkeypatch.setattr(viewer.PageHandler, "request_deadline", 0.5)
+    monkeypatch.setattr(viewer.PageHandler, "timeout", 1.0)
+    # pieces in proportion to the shortened timeout, as 1 MB is to 60 s
+    monkeypatch.setattr(viewer._PiecewiseWriter, "PIECE", 16384)
+    jar = _jar(server)
+    s = socket.create_connection(("127.0.0.1", server))
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 32768)
+    s.sendall(f"GET /api/export/netcdf?var=areaCell&extent=0,10,0,5&nx=1200&ny=1200 "
+              f"HTTP/1.0\r\nCookie: {jar}\r\n\r\n".encode())
+    data = b""
+    t0 = time.monotonic()
+    while chunk := s.recv(32768):
+        data += chunk
+        time.sleep(0.03)                        # well past both limits in all
+    s.close()
+    head, _, body = data.partition(b"\r\n\r\n")
+    length = int(next(line.split(b":")[1] for line in head.split(b"\r\n")
+                      if line.lower().startswith(b"content-length")))
+    assert time.monotonic() - t0 > 1.5
+    assert len(body) == length
+
+
+def test_builds_killed_outright_are_swept_up(tmp_path, monkeypatch):
+    """A SIGKILLed build cannot clean up after itself, and each attempt has a
+    folder of its own: they piled up, a few GB each on a big mesh."""
+    import os
+    import socket
+    import subprocess
+    import sys
+
+    from gmpas.mesh import MpasMesh, cache_path
+
+    monkeypatch.setenv("GMPAS_CACHE_DIR", str(tmp_path / "cache"))
+    path = write_mesh(tmp_path / "m.nc", [(0.0, 0.0), (10.0, 0.0), (5.0, 5.0)])
+    cache = cache_path(path)
+    cache.parent.mkdir(parents=True)
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    killed = cache.parent / (cache.name + ".partial-dead")
+    killed.mkdir()
+    (killed / "builder").write_text(f"{socket.gethostname()} {dead.pid}\n")
+    running = cache.parent / (cache.name + ".partial-live")
+    running.mkdir()
+    (running / "builder").write_text(f"{socket.gethostname()} {os.getpid()}\n")
+
+    MpasMesh.load(path)
+    assert not killed.exists()                       # its builder is gone
+    assert running.exists()                          # still being built
+    assert not (cache / "builder").exists()

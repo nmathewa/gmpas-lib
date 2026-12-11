@@ -146,6 +146,31 @@ def test_a_big_reduction_is_asked_about_then_read_as_a_job(viewer, monkeypatch):
     assert viewer.reduce_cost(expr, 0)["done"] is True
 
 
+def test_a_reduction_pushed_out_is_built_again(viewer, monkeypatch):
+    """Past REDUCED_KEPT the oldest reduction goes; asked for again, it was
+    answered "done" by its finished job and could then never be drawn."""
+    from gmpas import viewer as module
+
+    monkeypatch.setattr(module, "REDUCE_ASK_BYTES", 1)
+
+    def build(expr):
+        state = viewer.reduce_progress(expr, 0, go=True)
+        deadline = time.time() + 30
+        while state["state"] == "running" and time.time() < deadline:
+            time.sleep(0.05)
+            state = viewer.reduce_progress(expr, 0, go=True)
+        assert state["state"] == "done", state
+
+    first = "t.mean('time')"
+    others = [f"t.sel(month={m}).mean('time')" for m in range(1, MONTHS + 1)]
+    others += ["t.max('time')", "t.min('time')"]
+    for expr in [first] + others[:module.REDUCED_KEPT]:
+        build(expr)
+    assert viewer.reduce_cost(first, 0)["done"] is False          # pushed out
+    build(first)
+    assert np.isfinite(viewer.values(first, 0, 0)).all()
+
+
 def test_a_pick_that_matches_nothing_is_said(viewer):
     with pytest.raises(ValueError, match="no time step matches"):
         viewer.values("t.sel(month=11).mean('time')", 0, 0)
