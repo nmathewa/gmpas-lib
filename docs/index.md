@@ -12,7 +12,7 @@ gmpas view /path/to/run/
 | install | what it brings |
 | --- | --- |
 | `pip install gmpas` | gmpas viewer  |
-| `pip install "gmpas[chat]"` | chat with a model named in `chat.conf` (Ollama, OpenAI-compatible, Anthropic) |
+| `pip install "git+https://github.com/nmathewa/gmpas-lib@chat#subdirectory=packages/gmpas-chat"` | chat with a model named in `chat.conf` (Ollama, OpenAI-compatible, Anthropic) |
 | in a conda environment, from source | `conda env create -f environment.yml && conda activate gmpas && pip install -e . --no-deps` |
 
 <video width="100%" autoplay loop muted playsinline controls>
