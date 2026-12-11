@@ -613,6 +613,8 @@ class Viewer:
             "scanning": self.series.scanning,
             # a field may be reduced over time (`_reduced`): sst.mean('time')
             "time_statistics": True,
+            # a derived field reduced over time: hypot(u, v).mean('time')
+            "reduce_expressions": True,
             "home": list(self.home),
             "nx": self.nx,
             "ny": self.ny,
@@ -718,20 +720,20 @@ class Viewer:
         def read(name: str, step: int) -> np.ndarray:
             return self.series.values(name, level=level, sel=self._pins(name), step=step)
 
-        def about(what):
-            # a MetPy calculation's units: the file's, else MPAS's registry.
-            # MPAS model levels carry no pressure: the pressure field is it
-            if isinstance(what, tuple):
-                raise KeyError(f"{what[1]!r} is not a level axis with values on this "
-                               f"mesh; pass the pressure field instead")
-            attrs = _variables.filled(what, dict(self.series.dataarray(what, 0).attrs),
-                                      "mpas")
-            return str(attrs.get("units", ""))
-
         plan = _derive.parse(expr, self.plottable_cell_vars())
         return _derive.evaluate(plan, time, read,
                                 reduce=lambda term: self._reduced(term, level),
-                                about=about)
+                                about=self._units_about)
+
+    def _units_about(self, what):
+        """A MetPy calculation's units: the file's, else MPAS's registry.
+        MPAS model levels carry no pressure: the pressure field is it."""
+        if isinstance(what, tuple):
+            raise KeyError(f"{what[1]!r} is not a level axis with values on this "
+                           f"mesh; pass the pressure field instead")
+        attrs = _variables.filled(what, dict(self.series.dataarray(what, 0).attrs),
+                                  "mpas")
+        return str(attrs.get("units", ""))
 
     # -- fields reduced over time: sst.mean('time') -------------------------
 
@@ -739,7 +741,8 @@ class Viewer:
         """(steps, bytes) a term reads: every step it picks, every cell, at the
         file's own precision."""
         steps = _derive.steps_for(term[3], self.series.labels)
-        item = np.dtype(self.series.dataarray(term[1], 0).dtype).itemsize
+        names = _derive.fields(term[1]) if _derive.derived(term) else [term[1]]
+        item = sum(np.dtype(self.series.dataarray(n, 0).dtype).itemsize for n in names)
         return len(steps), len(steps) * int(self.mesh.n_cells) * item
 
     def reduce_cost(self, var: str, level: int) -> dict:
@@ -824,12 +827,17 @@ class Viewer:
                 raise ValueError(f"{text} reads {n:,} steps, about {size / 2**30:.1f} "
                                  f"GB: it runs once it is confirmed")
 
+        def read(field: str, step: int) -> np.ndarray:
+            return self.series.values(field, step=step, level=level,
+                                      sel=self._pins(field), keep=False)
+
         def each():
             for i, step in enumerate(steps):
                 if cancel is not None and cancel.is_set():
                     raise _jobs.Cancelled()
-                yield self.series.values(name, step=step, level=level,
-                                         sel=self._pins(name), keep=False)
+                # a derived field is computed at each step, then reduced
+                yield _derive.evaluate(name, step, read, about=self._units_about) \
+                    if _derive.derived(term) else read(name, step)
                 if progress is not None:
                     progress(i + 1)
         got = _derive.accumulate(how, each())
