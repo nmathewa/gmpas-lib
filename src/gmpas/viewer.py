@@ -2449,6 +2449,19 @@ def _reach_lines(host: str, port: int, token: str | None) -> list[str]:
             f"    then open       http://localhost:{port}{q}",
         ]
 
+    if host not in ("0.0.0.0", "::", ""):
+        # one address (a tailnet's, a LAN's): nothing listens on localhost,
+        # so a tunnel has to land on that address -- and anyone who can
+        # reach it needs no tunnel at all
+        shown = f"[{host}]" if ":" in host else host
+        return [
+            f"listening on {host}:{port} — this address only",
+            f"  open             http://{shown}:{port}{q}",
+            "  from a machine that cannot reach it, run this THERE:",
+            f"      ssh -N -L {port}:{shown}:{port} {user}@{target}",
+            f"    then open       http://localhost:{port}{q}",
+        ]
+
     return [
         f"listening on {host}:{port} — reachable as {target}:{port}",
         "  from your own machine, run this THERE:",
