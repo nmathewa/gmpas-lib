@@ -42,6 +42,9 @@ def run(tmp_path_factory):
             t[4] = np.nan
         ds["t"] = (("Time", "nCells"), t[None], {"units": "K"})
         ds["u"] = (("Time", "nCells"), (m - 2.0) * np.ones((1, n)), {"units": "m s-1"})
+        # a wind that turns from step to step: its mean speed is not the
+        # speed of its mean
+        ds["v"] = (("Time", "nCells"), rng.normal(0, 4, (1, n)), {"units": "m s-1"})
         ds.to_netcdf(folder / f"history.2012-{m + 1:02d}-01_00.00.00.nc")
     return folder
 
@@ -53,6 +56,15 @@ def truth(run):
         with xr.open_dataset(path) as ds:
             fields.append(ds["t"].load())
     return xr.concat(fields, dim="Time")
+
+
+@pytest.fixture(scope="module")
+def wind(run):
+    out = []
+    for path in sorted(run.glob("history.*.nc")):
+        with xr.open_dataset(path) as ds:
+            out.append(ds[["u", "v"]].load())
+    return xr.concat(out, dim="Time")
 
 
 @pytest.fixture
@@ -106,6 +118,59 @@ def test_an_anomaly_is_one_field_to_the_map_a_click_and_a_question(viewer, truth
     assert click["cell"] == cell and click["value"] == pytest.approx(want[cell])
     top = viewer.extreme(expr, 3, 0, viewer.home, "max")
     assert top["value"] == pytest.approx(np.nanmax(want))
+
+
+@pytest.mark.parametrize("text, want", [
+    ("hypot(u, v).mean('time')", lambda w, t: np.hypot(w.u, w.v).mean("Time")),
+    ("hypot(u, v).sel(month=[2, 3]).max('time')",
+     lambda w, t: np.hypot(w.u, w.v).isel(Time=[1, 2]).max("Time")),
+    ("(t - 273.15).mean('time')", lambda w, t: (t - 273.15).mean("Time")),
+    ("hypot(u, v).mean('time') - 1", lambda w, t: np.hypot(w.u, w.v).mean("Time") - 1),
+])
+def test_a_derived_field_is_computed_at_each_step_then_reduced(viewer, wind, truth,
+                                                               text, want):
+    np.testing.assert_allclose(viewer.values(text, 0, 0), want(wind, truth).values,
+                               rtol=1e-6, atol=1e-6)
+
+
+def test_the_mean_speed_is_not_the_speed_of_the_mean_wind(viewer, wind):
+    speed = viewer.values("hypot(u, v).mean('time')", 0, 0)
+    of_mean = np.hypot(wind.u.mean("Time"), wind.v.mean("Time")).values
+    assert (speed > of_mean + 0.1).all()
+
+
+def test_a_derived_reduction_reads_each_field(viewer):
+    one = viewer.reduce_cost("u.mean('time')", 0)
+    two = viewer.reduce_cost("hypot(u, v).mean('time')", 0)
+    assert two["steps"] == one["steps"] == MONTHS and two["bytes"] == 2 * one["bytes"]
+
+
+@pytest.mark.parametrize("text, var", [
+    ('spd = hypot(u, v)\nvar = spd.sel(month=2).mean("time")',
+     "hypot(u, v).sel(month=2).mean('time')"),
+    ('shade(np.hypot(ds["u"], ds.v).mean("time"))', "hypot(u, v).mean('time')"),
+    ('var = (t - 273.15).max("time")', "(t - 273.15).max('time')"),
+])
+def test_a_script_reduces_a_derived_field(viewer, text, var):
+    _, state = script.read(text, viewer.describe())
+    assert state["var"].replace('"', "'") == var
+
+
+@pytest.mark.parametrize("text, says", [
+    ('var = hypot(u.isel(time=0), v).mean("time")', "picks its steps after"),
+    ('var = diff(t).mean("time")', "diff\\(\\) is not reduced over time"),
+    ('var = (t - t.mean("time")).mean("time")', "reduced over time once"),
+])
+def test_a_derived_reduction_that_cannot_be_is_said(viewer, text, says):
+    with pytest.raises(script.ScriptError, match=says):
+        script.read(text, viewer.describe())
+
+
+def test_a_view_that_reduces_only_fields_says_so(viewer):
+    meta = {**viewer.describe(), "reduce_expressions": False}
+    script.read('var = t.mean("time")', meta)
+    with pytest.raises(script.ScriptError, match="not expressions"):
+        script.read('var = hypot(u, v).mean("time")', meta)
 
 
 def test_a_reduction_is_built_once_and_kept(viewer, monkeypatch):

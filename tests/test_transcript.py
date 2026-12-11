@@ -49,6 +49,8 @@ def gmpas_value(ds, expr, time, level):
     def reduce(term):
         _, name, how, picks, _ = term
         steps = derive.steps_for(picks, META["labels"])
+        if derive.derived(term):          # computed at each step, then reduced
+            return derive.accumulate(how, (derive.evaluate(name, s, read) for s in steps))
         return derive.accumulate(how, (read(name, s) for s in steps))
     return derive.evaluate(plan, time, read, reduce)
 
@@ -65,10 +67,14 @@ def gmpas_value(ds, expr, time, level):
     "t.sel(month=[6, 7, 8]).max('time')",
     "t.sel(season='DJF').mean('time')",
     "t.sel(year=2012).min('time')",
+    "t.sel(hour=0).mean('time')",
     "t.sel(time='2012').mean('time')",
     "t.sel(time=slice('2012-02', '2012-05')).mean('time')",
     "t.isel(time=slice(0, 6)).mean('time')",
     "t - t.sel(month=12).mean('time')",
+    "hypot(u, v).mean('time')",
+    "(t - 273.15).sel(month=12).max('time')",
+    "hypot(u, v).sel(month=[1, 2]).mean('time') - 1",
 ])
 @pytest.mark.parametrize("time, level", [(0, 0), (5, 1), (17, 2)])
 def test_the_transcript_reads_the_same_numbers(ds, expr, time, level):

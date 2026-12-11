@@ -18,15 +18,20 @@ A field may also be one reduced over time, written as xarray writes it:
     sst.sel(month=12).mean('time')          every December, averaged
     sst.sel(time='2012').max('time')        the largest value in 2012
     sst - sst.sel(season='DJF').mean('time')    an anomaly
+    hypot(u10, v10).sel(hour=6).mean('time')    the mean of a derived field
 
 Steps are picked by `.sel(time='2012-12')` (a date, as far as it is given),
 `.sel(time=slice('2012-12', '2013-02'))` (both ends included),
 `.isel(time=slice(0, 12))` (by number, the end left out) and by calendar field
--- `.sel(month=12)`, `.sel(year=2012)`, `.sel(season='DJF')` -- which are this
+-- `.sel(month=12)`, `.sel(year=2012)`, `.sel(season='DJF')`, `.sel(hour=6)`
+(the hour of the step's own time label, as the file gives it) -- which are this
 grammar's own shorthand, not xarray. A season is its calendar months, as in
 xarray: DJF of 2012 is January, February and December 2012. The reduction is
 `mean`, `max` or `min` over `'time'`: each step counts once, and a cell that
 is missing in a step is left out of that cell's result (xarray's `skipna`).
+A derived field -- `hypot(a, b)`, `(a - b)`, a MetPy calculation -- is
+computed at each picked step and then reduced, as xarray would: the mean
+wind speed, not the speed of the mean wind.
 """
 
 from __future__ import annotations
@@ -41,11 +46,13 @@ _NAME = r"\w+"
 _NUM = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
 # a number is tried first so `1e-5` is one operand, not `1e` minus `5`; a name
 # that merely starts with a digit (`2m_temp`) falls back to the second branch
-# a field reduced over time: a name, then .sel()/.isel() picks, then the
-# reduction; one bracket may sit inside another (slice(...))
+# a field reduced over time: a name -- or a call or bracket around a derived
+# expression -- then .sel()/.isel() picks, then the reduction; one bracket may
+# sit inside another (slice(...), mpcalc.f(a, b))
 REDUCTIONS = ("mean", "max", "min")
-_TERM = (rf"{_NAME}(?:\.(?:sel|isel|{'|'.join(REDUCTIONS)})"
-         r"\((?:[^()]|\([^()]*\))*\))+")
+_BRACKET = r"\((?:[^()]|\([^()]*\))*\)"
+_TERM = (rf"(?:(?:{_NAME}\.)*{_NAME}{_BRACKET}|{_BRACKET}|{_NAME})"
+         rf"(?:\.(?:sel|isel|{'|'.join(REDUCTIONS)}){_BRACKET})+")
 _FIELD = rf"(?:{_TERM}|{_NAME})"
 _OPERAND = rf"(?:{_NUM}|{_TERM}|{_NAME})"
 
@@ -318,6 +325,35 @@ def terms(plan: tuple) -> list[tuple]:
     return [part for part in plan[1:] if isinstance(part, tuple)]
 
 
+def fields(plan: tuple) -> list[str]:
+    """The file's fields a plan without reductions reads, each once."""
+    parts = plan[2] if plan[0] == "metpy" else plan[1:]
+    out = []
+    for part in parts:
+        if isinstance(part, str) and part not in _OPS and part not in out:
+            out.append(part)
+    return out
+
+
+def derived(term: tuple) -> bool:
+    """Whether a term reduces a derived expression, not a field of the file:
+    its field is then the expression's plan."""
+    return isinstance(term[1], tuple)
+
+
+def _spelt(plan: tuple) -> str:
+    """A plan without reductions in one spelling, ready for a pick after it."""
+    def num(v):
+        return f"{v:g}" if isinstance(v, float) else v
+    if plan[0] == "hypot":
+        return f"hypot({plan[1]}, {plan[2]})"
+    if plan[0] == "metpy":
+        args = ", ".join(a[1] if isinstance(a, tuple) else a for a in plan[2])
+        return f"mpcalc.{plan[1]}({args})"
+    _, op, a, b = plan
+    return f"({num(a)} {op} {num(b)})"
+
+
 # ------------------------------------------------------ a field over time
 
 _SEASONS = {"DJF": (12, 1, 2), "MAM": (3, 4, 5), "JJA": (6, 7, 8), "SON": (9, 10, 11)}
@@ -372,7 +408,8 @@ def reduced(text: str, names: Iterable[str]) -> tuple:
     if over != ["time"] or any(k.arg != "dim" for k in node.keywords):
         raise KeyError(f".{how}() reduces over time and says so: .{how}('time')")
     picks, chain = [], node.func.value
-    while isinstance(chain, ast.Call) and isinstance(chain.func, ast.Attribute):
+    while isinstance(chain, ast.Call) and isinstance(chain.func, ast.Attribute) \
+            and ast.unparse(chain.func.value) not in ("mpcalc", "metpy.calc"):
         kind = chain.func.attr
         if kind in REDUCTIONS:
             raise KeyError(f"{text!r}: a field is reduced over time once")
@@ -387,17 +424,39 @@ def reduced(text: str, names: Iterable[str]) -> tuple:
             here.append((kind, kw.arg, value))
         picks = here + picks
         chain = chain.func.value
-    if not isinstance(chain, ast.Name):
-        raise KeyError(f"{text!r}: a field of the file is reduced over time, "
-                       f"not an expression")
-    name = resolve(chain.id, names)
-    if name is None:
-        raise KeyError(unknown(chain.id, names))
+    if isinstance(chain, ast.Name):
+        name = resolve(chain.id, names)
+        if name is None:
+            raise KeyError(unknown(chain.id, names))
+        base = name
+    else:
+        name = _inner(ast.unparse(chain), names, text)
+        base = name[1] if name[0] == "field" else _spelt(name)
+        name = name[1] if name[0] == "field" else name
     seen = [(kind, key) for kind, key, _ in picks]
     if len(seen) != len(set(seen)):
         raise KeyError(f"{text!r}: one pick is written twice")
-    spelt = name + "".join(f".{kind}({key}={_spell(value)})" for kind, key, value in picks)
+    spelt = base + "".join(f".{kind}({key}={_spell(value)})" for kind, key, value in picks)
     return ("reduced", name, how, tuple(picks), f"{spelt}.{how}('time')")
+
+
+def _inner(expr: str, names: list, text: str) -> tuple:
+    """The derived expression a term reduces, as a plan: computed at each
+    picked step, then reduced. One that already reduces, or that needs the
+    step before (diff), is refused."""
+    try:
+        plan = _parse(expr, names)
+    except KeyError as exc:
+        if "picked and not reduced" not in exc.args[0]:
+            raise
+        raise KeyError(f"{text!r}: a field reduced over time picks its steps after "
+                       f"the expression: hypot(u, v).sel(hour=6).mean('time')") from None
+    if terms(plan):
+        raise KeyError(f"{text!r}: a field is reduced over time once")
+    if plan[0] == "diff":
+        raise KeyError(f"{text!r}: diff() is not reduced over time; reduce the "
+                       f"field, then take differences")
+    return plan
 
 
 def _check(kind: str, key: str, value) -> None:
@@ -427,16 +486,21 @@ def _check(kind: str, key: str, value) -> None:
         return
     if (kind, key) == ("sel", "year") and many and all(whole(v) for v in many):
         return
+    if (kind, key) == ("sel", "hour") and many and all(
+            whole(v) and 0 <= v <= 23 for v in many):
+        return
     if (kind, key) == ("sel", "season") and isinstance(value, str) \
             and value.upper() in _SEASONS:
         return
-    if (kind, key) in (("sel", "month"), ("sel", "year"), ("sel", "season")):
+    if (kind, key) in (("sel", "month"), ("sel", "year"), ("sel", "season"),
+                       ("sel", "hour")):
         raise KeyError(f".sel({key}=) takes "
                        + {"month": "1 to 12, or a list of them",
                           "year": "a year, or a list of them",
-                          "season": "DJF, MAM, JJA or SON"}[key])
+                          "season": "DJF, MAM, JJA or SON",
+                          "hour": "0 to 23, or a list of them"}[key])
     raise KeyError(f".{kind}({key}=) is not a way to pick time steps; time, month, "
-                   f"year and season are")
+                   f"year, season and hour are")
 
 
 def _dated(labels: list[str]) -> list[tuple]:
@@ -487,7 +551,7 @@ def steps_for(picks, labels: list[str]) -> list[int]:
             many = value if isinstance(value, tuple) else (value,)
             if key == "season":
                 many, key = _SEASONS[value.upper()], "month"
-            at = 0 if key == "year" else 1
+            at = {"year": 0, "month": 1, "hour": 3}[key]
             steps = [s for s in steps if dates[s][at] in many]
     if not steps:
         raise KeyError("no time step matches " + "".join(

@@ -667,16 +667,25 @@ def test_a_date_given_in_part_is_a_time_when_it_is_one_step():
     ('shade(t2m.isel(time=slice(0, 3)))', "picks several time steps"),
     ('shade(t2m.mean())', "reduces over time and says so"),
     ('shade(t2m.mean("lat"))', "reduces over time and says so"),
-    ('shade((t2m - u).mean("time"))', "a field of the file is reduced over time"),
-    ('a = t2m - 1\nshade(a.mean("time"))', "a is not a field of the file as it stands"),
+    ('a = t2m.isel(time=0)\nshade(a.mean("time"))',
+     "a is not a field of the file as it stands"),
     ('shade(t2m.sel(month=13).mean("time"))', "takes 1 to 12"),
     ('shade(t2m.sel(season="winter").mean("time"))', "DJF, MAM, JJA or SON"),
+    ('shade(t2m.sel(hour=24).mean("time"))', "takes 0 to 23"),
+    ('shade(t2m.sel(hour=6))', "picks several time steps.*reduce them"),
     ('shade(t2m.mean("time").mean("time"))', "reduced over time once"),
     ('shade(t2m.sel(time="December").mean("time"))', "takes a date such as"),
 ])
 def test_a_reduction_that_does_not_parse_says_why(text, says):
     with pytest.raises(script.ScriptError, match=says):
         script.parse(text)
+
+
+def test_a_derived_field_is_reduced_after_it_is_computed():
+    """The mean of a wind speed, not the speed of the mean wind."""
+    for text in ('shade((t2m - u).mean("time"))', 'a = t2m - u\nshade(a.mean("time"))'):
+        assert script.resolve(script.parse(text), {**MONTHLY, "reduce_expressions": True}) \
+            == {"var": "(t2m - u).mean('time')", "kind": "map"}
 
 
 @pytest.mark.parametrize("meta, text, says", [

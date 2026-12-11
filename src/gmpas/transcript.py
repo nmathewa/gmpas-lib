@@ -43,7 +43,7 @@ def _field(name: str) -> str:
 
 def _time_mask(time: str, key: str, value) -> str:
     """A calendar pick as xarray writes it: a mask on the time coordinate."""
-    part = {"month": "month", "year": "year", "season": "season"}[key]
+    part = {"month": "month", "year": "year", "season": "season", "hour": "hour"}[key]
     if isinstance(value, tuple):
         return f'ds["{time}"].dt.{part}.isin({_num(list(value))})'
     return f'ds["{time}"].dt.{part} == {_num(value)}'
@@ -53,7 +53,8 @@ def _reduced(term: tuple, time: str) -> str:
     """("reduced", field, how, picks, text) as a selection over time and the
     reduction, in xarray."""
     _, name, how, picks, _ = term
-    out = _field(name)
+    # a derived field is computed at each step, then reduced, as gmpas does
+    out = f"({expression(name, time)})" if _derive.derived(term) else _field(name)
     for kind, key, value in picks:
         sliced = isinstance(value, tuple) and value[:1] == ("slice",)
         if sliced:
@@ -140,7 +141,7 @@ def _names(plan: tuple) -> list[str]:
         if isinstance(part, str) and part not in _OPS:
             out.append(part)
         elif isinstance(part, tuple):
-            out.append(part[1])
+            out += _derive.fields(part[1]) if _derive.derived(part) else [part[1]]
     return out
 
 
