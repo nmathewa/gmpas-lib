@@ -32,6 +32,16 @@ def test_a_term_has_one_spelling():
     assert derive.terms(derive.parse("sst - 273.15", NAMES)) == []
 
 
+@pytest.mark.parametrize("text, spelt", [
+    ("hypot(SST, t2m).mean('time')", "hypot(sst, t2m).mean('time')"),
+    ("(sst - 273.15).sel(hour=6).max('time')", "(sst - 273.15).sel(hour=6).max('time')"),
+    ("(sst).mean(dim='time')", "sst.mean('time')"),
+])
+def test_a_derived_term_has_one_spelling(text, spelt):
+    term = derive.reduced(text, NAMES)
+    assert term[4] == spelt and derive.reduced(spelt, NAMES) == term
+
+
 def test_a_date_matches_as_far_as_it_is_given():
     assert _picked("sst.sel(time='2012-12').mean('time')") == ["2012-12-01 00:00"]
     assert _picked("sst.sel(time='2012-1').mean('time')") == ["2012-01-01 00:00"]
@@ -61,6 +71,18 @@ def test_a_season_is_its_calendar_months():
         ["2013-01-01 00:00", "2013-07-01 00:00"]
 
 
+THREE_HOURLY = [f"2012-02-0{d} {h:02d}:00" for d in (1, 2, 3) for h in range(0, 24, 3)]
+
+
+def test_an_hour_is_the_hour_of_each_steps_own_label():
+    assert _picked("sst.sel(hour=6).mean('time')", THREE_HOURLY) == \
+        ["2012-02-01 06:00", "2012-02-02 06:00", "2012-02-03 06:00"]
+    assert _picked("sst.sel(hour=[3, 6], time='2012-02-02').mean('time')",
+                   THREE_HOURLY) == ["2012-02-02 03:00", "2012-02-02 06:00"]
+    assert derive.reduced("SST.sel(hour=6).mean('time')", NAMES)[4] == \
+        "sst.sel(hour=6).mean('time')"
+
+
 @pytest.mark.parametrize("text, labels, says", [
     ("sst.sel(year=1999).mean('time')", LABELS,
      "no time step matches .sel\\(year=1999\\)"),
@@ -71,6 +93,9 @@ def test_a_season_is_its_calendar_months():
     ("sst.sel(month=1).mean('time')", ["2012-01-01 00:00 +0", "2012-01-01 00:00 +1"],
      "carry no dates"),
     ("sst.sel(year=2011).mean('time')", LABELS + LABELS[:1], "both labelled"),
+    ("sst.sel(hour=5).mean('time')", THREE_HOURLY,
+     "no time step matches .sel\\(hour=5\\)"),
+    ("sst.sel(hour=0).mean('time')", ["step 0", "step 1"], "carry no dates"),
 ])
 def test_picks_that_select_wrongly_are_refused(text, labels, says):
     with pytest.raises(KeyError, match=says):
