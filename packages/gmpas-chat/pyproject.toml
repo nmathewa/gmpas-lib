@@ -9,7 +9,7 @@ build-backend = "hatchling.build"
 # break it.
 [project]
 name = "gmpas-chat"
-version = "0.10.0"
+version = "0.11.0"
 description = "The chat add-on for gmpas: ask for a view in words, with API models"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -28,7 +28,7 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Atmospheric Science",
 ]
 dependencies = [
-    "gmpas>=0.10",
+    "gmpas>=0.11",
 ]
 
 [project.urls]
