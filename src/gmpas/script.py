@@ -479,7 +479,7 @@ class _Fields:
             if node.args:
                 _fail(node, f".{how}() takes names: .{how}(time=0)")
             for kw in node.keywords:
-                if kw.arg in ("month", "season", "year") or (
+                if kw.arg in ("month", "season", "year", "hour") or (
                         kw.arg == "time" and isinstance(kw.value, (ast.Call, ast.List,
                                                                    ast.Tuple))):
                     _fail(node, f".{how}({kw.arg}=...) picks several time steps, and "
@@ -557,24 +557,38 @@ class _Fields:
     def _over_time(self, node) -> str:
         """A field reduced over time -- `sst.sel(month=12).mean("time")` -- in
         the one spelling `gmpas.derive` gives it. The field is a field of the
-        file, or a name defined as one."""
-        inner = node
-        while isinstance(inner, ast.Call) and isinstance(inner.func, ast.Attribute):
-            inner = inner.func.value
-        if not isinstance(inner, ast.Name):
-            _fail(node, "a field of the file is reduced over time, not an "
-                        "expression: reduce each field, then combine them")
-        named = self.defs.get(inner.id) or (
-            (self.shown, {}) if inner.id == "var" and self.shown else None)
-        if named is not None:
-            text, picked = named
-            if picked or not text.isidentifier():
+        file, a derived expression of fields -- `hypot(u, v).mean("time")`,
+        computed at each step and then reduced -- or a name defined as either."""
+        last = node
+        while isinstance(last.func.value, ast.Call) \
+                and isinstance(last.func.value.func, ast.Attribute) \
+                and not _is_metpy(last.func.value):
+            last = last.func.value
+        inner, derived = last.func.value, True
+        if isinstance(inner, ast.Name):
+            named = self.defs.get(inner.id) or (
+                (self.shown, {}) if inner.id == "var" and self.shown else None)
+            if named is None:
+                derived = False                     # a field of the file
+            elif named[1]:
                 _fail(node, f"{inner.id} is not a field of the file as it stands; "
                             f"reduce a field over time, then combine")
-            self.used.add(inner.id)
-            inner.id = text
+            elif named[0].isidentifier():
+                self.used.add(inner.id)
+                inner.id, derived = named[0], False
+        if derived:
+            # a derived expression: computed at each picked step, then reduced
+            mix, picked = set(self._mix), {}
+            base = self._plain(inner, picked)
+            self._mix = mix
+            if picked:
+                _fail(node, "a field reduced over time picks its steps after the "
+                            "expression: hypot(u, v).sel(hour=6).mean(\"time\")")
+            last.func.value = base
+        names = {n.id for n in ast.walk(last.func.value) if isinstance(n, ast.Name)} \
+            - set(_FUNCS) - {"mpcalc"}
         try:
-            return _derive.reduced(ast.unparse(node), [inner.id])[4]
+            return _derive.reduced(ast.unparse(node), names)[4]
         except KeyError as exc:
             _fail(node, exc.args[0])
 
@@ -1215,6 +1229,15 @@ def _plan(expr: str, variables: dict, meta: dict, what: str) -> None:
         if not meta.get("time_statistics"):
             raise ScriptError(f"{what}: {term[4]}: this file does not offer fields "
                               f"reduced over time")
+        if _derive.derived(term) and not meta.get("reduce_expressions"):
+            raise ScriptError(f"{what}: {term[4]}: this view reduces fields of the "
+                              f"file over time, not expressions; reduce each field, "
+                              f"then combine them")
+        if _derive.derived(term):
+            try:
+                _derive.check_units(term[1], units_of)
+            except KeyError as exc:
+                raise ScriptError(f"{what}: {exc.args[0]}") from None
         if meta.get("scanning"):
             raise ScriptError(f"{what}: this run's time axis is still being read; "
                               f"ask again in a moment")

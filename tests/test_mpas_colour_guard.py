@@ -79,7 +79,8 @@ def test_the_mpas_viewer_still_describes_its_own_shape(tmp_path):
     """The colour keys grew (see test_mpas_colour.py), the native Hovmöller
     added two plot kinds (#111), a figure of layers a third with its
     schema, a histogram a fourth; `time_dim` names the time axis for scripts,
-    and `time_statistics` says a field may be reduced over time. Nothing else
+    and `time_statistics` says a field may be reduced over time, and
+    `reduce_expressions` that a derived field may be too. Nothing else
     did, and no other lat/lon kind leaks onto the MPAS page."""
     from conftest import write_mesh
     from gmpas.viewer import Viewer
@@ -93,7 +94,8 @@ def test_the_mpas_viewer_still_describes_its_own_shape(tmp_path):
     finally:
         v.series.close()
     assert set(meta) == {"file", "mesh", "cells", "regional", "coverage", "files", "steps",
-                         "labels", "time_dim", "time_statistics", "scanning", "home",
+                         "labels", "time_dim", "time_statistics", "reduce_expressions",
+                         "scanning", "home",
                          "nx", "ny", "cmaps",
                          "ramps",
                          "palettes", "colour_options", "kind_labels", "kind_caps",
