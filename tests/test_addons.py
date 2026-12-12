@@ -120,7 +120,7 @@ def test_without_the_chat_addon_there_is_no_chat_panel(tmp_path):
         "    print(json.load(e)['error'])\n"
         "srv.shutdown(); v.close()\n")
     assert out.returncode == 0, out.stderr[-2000:]
-    assert "packages/gmpas-chat" in out.stdout
+    assert "pip install gmpas-chat" in out.stdout
 
 
 def test_a_metpy_call_without_metpy_names_the_extra():
@@ -177,6 +177,6 @@ def test_an_addon_built_for_another_api_is_refused_with_its_install_line(monkeyp
     with pytest.raises(_addons.MissingAddon) as err:
         _addons.require("chat")
     assert f"API {_addons.API + 1}" in str(err.value)
-    assert _addons.install_line("chat") in str(err.value)
+    assert "pip install --upgrade gmpas-chat" in str(err.value)
     fake.CORE_API = _addons.API
     assert _addons.require("chat") is fake

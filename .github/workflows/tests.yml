@@ -1,12 +1,12 @@
 name: tests
 
-# Pull requests and pushes to main and to the add-on branches. Not tags: a tag
-# points at a commit that has already been tested here, so re-running proves
-# nothing new. This file is the same on all four branches: whatever add-on
-# folders a branch has under packages/ are installed, tested and built.
+# Pull requests and pushes to main. Not tags: a tag points at a commit that
+# has already been tested here, so re-running proves nothing new. Core only:
+# the add-ons (gmpas-grid, gmpas-chat, gmpas-tools) are their own
+# repositories, with their own CI against gmpas from PyPI.
 on:
   push:
-    branches: [main, grid, chat, tools]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -40,15 +40,12 @@ jobs:
           create-args: python=3.12
           cache-environment: true
 
-      - name: Install gmpas, and this branch's add-on if it has one
+      - name: Install gmpas
         # --no-deps: every dependency came from conda above. Letting pip
         # resolve them again can shadow the conda build of a compiled package
         # with a wheel, which is how a working environment silently breaks.
         run: |
           pip install -e . --no-deps
-          for addon in packages/*/; do
-            if [ -f "$addon/pyproject.toml" ]; then pip install -e "$addon" --no-deps; fi
-          done
 
       - name: Report what is actually installed
         # a failure three steps down is much easier to read with this above it.
@@ -81,14 +78,14 @@ jobs:
         # display fails in a way that looks nothing like the real problem
         env:
           MPLBACKEND: Agg
-        run: pytest -q --durations=10 tests $(ls -d packages/*/tests 2>/dev/null)
+        run: pytest -q --durations=10 tests
 
       # After the tests, so a lint failure never hides a test result. Pinned:
       # a new ruff release adds rules, which should not turn main red overnight.
       - name: Lint
         run: |
           pip install ruff==0.16.10
-          ruff check src tests $(ls -d packages 2>/dev/null)
+          ruff check src tests
 
   # The suite runs gmpas from the source tree, with every module importable in
   # any order. A user runs the `gmpas` command from an installed wheel, in a
@@ -110,15 +107,10 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
 
-      - name: Build the wheels
+      - name: Build the wheel
         run: |
           python -m pip install --upgrade pip build
           python -m build --wheel --outdir wheelhouse
-          for addon in packages/*/; do
-            if [ -f "$addon/pyproject.toml" ]; then
-              python -m build --wheel --outdir wheelhouse "$addon"
-            fi
-          done
 
       - name: The core alone, as `pip install gmpas` gives it
         # outside the checkout, so nothing can be imported from the source
@@ -138,11 +130,11 @@ jobs:
           core/bin/gmpas info grid.nc 2> hint.txt; code=$?
           set -e
           cat hint.txt
-          test "$code" = 1 && grep -q 'gmpas-lib@grid#subdirectory=packages/gmpas-grid' hint.txt
+          test "$code" = 1 && grep -q 'pip install gmpas-grid' hint.txt
           core/bin/gmpas info "$GITHUB_WORKSPACE/docs/demo/data/demo.nc"
 
-      - name: Install everything in a clean environment
-        # the wheels just built, given as files so pip takes these and not the
+      - name: Install gmpas, with MetPy, in a clean environment
+        # the wheel just built, given as a file so pip takes it and not the
         # released gmpas of the same version on PyPI
         run: |
           python -m venv "$RUNNER_TEMP/user"
@@ -159,21 +151,4 @@ jobs:
           "$G/gmpas" info "$GITHUB_WORKSPACE/docs/demo/data/demo.nc"
           "$G/python" -c "import gmpas, xarray as xr; assert type(xr.Dataset().mpas).__name__ == 'MpasAccessor'"
           "$G/python" -c "import metpy.calc; from gmpas import places, variables; assert places.lookup('united states'); assert variables.lookup('qv', model='mpas')"
-          # the lat/lon checks need the grid add-on: on its branch only
-          if [ ! -d "$GITHUB_WORKSPACE/packages/gmpas-grid" ]; then exit 0; fi
-          "$G/python" - <<'EOF'
-          import numpy as np, xarray as xr
-          lat, lon = np.arange(-30.0, 31.0, 10.0), np.arange(0.0, 360.0, 30.0)
-          t = 280 + 10 * np.cos(np.radians(lat))[None, :, None] * np.ones((2, 1, lon.size))
-          xr.Dataset({"t2m": (("time", "lat", "lon"), t, {"units": "K"})},
-                     coords={"time": np.array(["2012-01-01", "2012-01-02"], "datetime64[ns]"),
-                             "lat": lat, "lon": lon}).to_netcdf("grid.nc")
-          EOF
-          "$G/gmpas" info grid.nc
-          "$G/gmpas" plot grid.nc t2m -o t2m.png
-          test -s t2m.png
-          if [ "${{ matrix.python }}" != "3.10" ]; then
-            "$G/python" -c "import xarray as xr; xr.open_dataset('grid.nc').to_zarr('grid.zarr', zarr_format=3)"
-            "$G/gmpas" info grid.zarr
-          fi
 

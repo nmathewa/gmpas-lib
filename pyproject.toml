@@ -52,11 +52,8 @@ gmpas = "gmpas.cli:main"
 
 [project.optional-dependencies]
 # gmpas is the MPAS viewer. Its add-ons -- the lat/lon viewer, the chat, the
-# remap and mesh tools -- live on their own branches of this repository and
-# install from git, e.g.
-#   pip install "git+https://github.com/nmathewa/gmpas-lib@grid#subdirectory=packages/gmpas-grid"
-# (likewise @chat and @tools). The settings below that name packages/ are for
-# those branches, and are kept here so the file is the same on all of them.
+# remap and mesh tools -- are their own packages, each in its own repository
+# and on PyPI: pip install gmpas-grid (likewise gmpas-chat and gmpas-tools).
 #   calc   MetPy, for mpcalc.* calculations in scripts
 calc = ["metpy>=1.6"]
 test = ["pytest>=7.0"]
@@ -82,13 +79,11 @@ packages = ["src/gmpas"]
 # the exclude silently does not apply. Checked by tests/test_packaging.py,
 # because the failure is invisible until someone downloads the sdist.
 # The docs videos are for Read the Docs, and about 5 MB.
-# The add-ons in packages/ (on their branches) are their own distributions.
-exclude = ["docs/demo/data/**", "docs/demo/site/**", "docs/_static/**", "packages/**"]
+exclude = ["docs/demo/data/**", "docs/demo/site/**", "docs/_static/**"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-# the shared helpers (conftest.write_mesh, ...) import from anywhere, so an
-# add-on branch's tests under packages/ can use them
+# the shared helpers (conftest.write_mesh, ...) import from anywhere
 pythonpath = ["tests"]
 markers = [
     # builds a wheel and an sdist, which is about a minute. Run by default
@@ -108,8 +103,7 @@ filterwarnings = [
 
 [tool.ruff]
 line-length = 92
-src = ["src", "tests", "packages/gmpas-grid/src", "packages/gmpas-chat/src",
-       "packages/gmpas-tools/src"]
+src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "NPY"]
@@ -118,4 +112,3 @@ select = ["E", "F", "I", "UP", "B", "NPY"]
 # viewer.PAGE is the browser page (HTML, CSS and JavaScript) as one string;
 # its lines are not Python and are not wrapped to Python's width
 "src/gmpas/viewer.py" = ["E501"]
-"packages/gmpas-chat/src/gmpas_chat/page.py" = ["E501"]

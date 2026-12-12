@@ -1,11 +1,12 @@
 """The optional parts of gmpas, and how the core reaches them.
 
-The core is the MPAS viewer. Three parts are add-ons, each on its own branch
-of the repository and installed from git (`install_line` gives the command):
+The core is the MPAS viewer. Three parts are add-ons, each its own package on
+PyPI, built from packages/ in the same repository (`install_line` gives the
+command):
 
-    gmpas_grid    branch grid     the lat/lon netCDF and Zarr viewer
-    gmpas_chat    branch chat     the chat panel, with API models
-    gmpas_tools   branch tools    remap, scrip and the mesh preparation tools
+    gmpas_grid    gmpas-grid     the lat/lon netCDF and Zarr viewer
+    gmpas_chat    gmpas-chat     the chat panel, with API models
+    gmpas_tools   gmpas-tools    remap, scrip and the mesh preparation tools
 
 The core never imports an add-on at module level (tests/test_addons.py holds
 it to that): it asks for one here, when a command or a file needs it, and a
@@ -17,13 +18,12 @@ from __future__ import annotations
 import importlib
 import importlib.util
 
-#: add-on -> (its package, its branch, what it is for)
+#: add-on -> (its package, its name on PyPI, what it is for)
 ADDONS = {
-    "grid": ("gmpas_grid", "grid", "lat/lon netCDF and Zarr files"),
-    "chat": ("gmpas_chat", "chat", "the chat panel and its routes"),
-    "tools": ("gmpas_tools", "tools", "remap and the mesh preparation tools"),
+    "grid": ("gmpas_grid", "gmpas-grid", "lat/lon netCDF and Zarr files"),
+    "chat": ("gmpas_chat", "gmpas-chat", "the chat panel and its routes"),
+    "tools": ("gmpas_tools", "gmpas-tools", "remap and the mesh preparation tools"),
 }
-REPO = "https://github.com/nmathewa/gmpas-lib"
 
 #: The version of what an add-on plugs into: these functions, the page's
 #: add-on slots and routes (viewer.PAGE_ADDONS, _dressed, the `page` module
@@ -36,9 +36,8 @@ API = 1
 
 
 def install_line(addon: str) -> str:
-    """The command that installs an add-on, from its branch."""
-    _, branch, _ = ADDONS[addon]
-    return f'pip install "git+{REPO}@{branch}#subdirectory=packages/gmpas-{branch}"'
+    """The command that installs an add-on, from PyPI."""
+    return f"pip install {ADDONS[addon][1]}"
 
 
 class MissingAddon(ModuleNotFoundError):
@@ -70,7 +69,7 @@ def require(addon: str, module: str = ""):
             raise MissingAddon(
                 f"{package} was built for gmpas add-on API {built_for}, and this gmpas "
                 f"({_core_version()}) offers {API}: update the add-on with "
-                f"{install_line(addon)}", name=package)
+                f"pip install --upgrade {ADDONS[addon][1]}", name=package)
         return importlib.import_module(name)
     except ModuleNotFoundError as exc:
         if isinstance(exc, MissingAddon):
