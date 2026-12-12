@@ -62,9 +62,6 @@ is kept in the log.
 
 from __future__ import annotations
 
-#: the gmpas add-on API this package was built for (gmpas._addons.API)
-CORE_API = 1
-
 import json
 import os
 import re
@@ -72,6 +69,9 @@ import time
 from pathlib import Path
 
 from gmpas import script as _script
+
+#: the gmpas add-on API this package was built for (gmpas._addons.API)
+CORE_API = 1
 
 #: The longest request taken, in characters.
 MAX_TEXT = 500

@@ -7,9 +7,9 @@ one wrong -- a case that judged badly would blame the model for it.
 
 from __future__ import annotations
 
+import chat_eval as E
 import pytest
 
-import chat_eval as E
 import gmpas_chat as chat
 from gmpas import script
 
