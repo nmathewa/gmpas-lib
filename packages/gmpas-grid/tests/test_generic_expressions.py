@@ -286,3 +286,42 @@ def test_a_small_reduction_needs_no_question(monthly):
     assert viewer.reduce_progress("sst.sel(month=1).mean('time')", 0)["state"] \
         in ("running", "done")
     assert viewer.reduce_progress("sst", 0) == {"state": "done"}
+
+
+# -- a derived field reduced over time: computed at each step, then reduced
+
+def test_a_derived_field_is_computed_at_each_step_then_reduced(gv):
+    """The mean wind speed, not the speed of the mean wind: xarray's
+    np.hypot(u, v).mean('valid_time'), from the operands in float64."""
+    from gmpas import derive
+
+    whole = gv._reduced(derive.parse("hypot(u, v).mean('time')", gv._spatial_vars())[1], 1)
+    u = gv.ds["u"].isel(pressure_level=1).astype("f8")
+    v = gv.ds["v"].isel(pressure_level=1).astype("f8")
+    want = np.hypot(u, v).mean("valid_time").transpose("latitude", "longitude")
+    np.testing.assert_allclose(whole.values, want.values, rtol=1e-12)
+    of_mean = np.hypot(u.mean("valid_time"), v.mean("valid_time"))
+    assert (whole.values > of_mean.transpose("latitude", "longitude").values).all()
+    assert whole.attrs == {}
+
+    crop = gv._cropped("hypot(u, v).mean('time')", 0, 1, EXTENT)
+    steps = [gv._cropped("hypot(u, v)", s, 1, EXTENT).values for s in range(3)]
+    np.testing.assert_allclose(crop.values, np.mean(steps, axis=0), rtol=1e-12)
+
+
+def test_an_hour_of_a_derived_field_is_that_step(gv):
+    one = gv._cropped("(t - 273.15).sel(hour=6).max('time')", 0, 2, EXTENT)
+    step = gv._cropped("t - 273.15", 1, 2, EXTENT)
+    np.testing.assert_array_equal(one.values, step.values)
+
+
+def test_a_derived_reduction_costs_each_field_and_is_offered_to_scripts(gv):
+    gv._reduced_fields.clear()
+    one = gv.reduce_cost("u.mean('time')", 0)                     # 3 steps of u
+    two = gv.reduce_cost("hypot(u, v).sel(hour=[0, 6]).mean('time')", 0)
+    assert (one["steps"], two["steps"]) == (3, 2)
+    assert two["bytes"] == one["bytes"] // 3 * 2 * 2              # 2 steps of u and v
+    meta = gv.describe()
+    assert meta["reduce_expressions"] is True
+    _, state = script.read('spd = hypot(u, v)\nvar = spd.sel(hour=6).mean("time")', meta)
+    assert state["var"] == "hypot(u, v).sel(hour=6).mean('time')"

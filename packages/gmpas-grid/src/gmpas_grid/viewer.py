@@ -1028,8 +1028,10 @@ class GenericViewer:
             "layer_schema": _layers.schema(),
             # a layer may be an expression of fields: `_cropped` evaluates one
             "layer_expressions": True,
-            # and a field may be reduced over time (`_reduced`)
+            # and a field may be reduced over time (`_reduced`), a derived
+            # one too: hypot(u10, v10).mean('time')
             "time_statistics": True,
+            "reduce_expressions": True,
             "setup": self.setup(),
             "variables": variables,
         }
@@ -1040,7 +1042,8 @@ class GenericViewer:
         """(steps, bytes) a term reads: every step it picks, the whole grid
         at the file's own precision."""
         steps = _derive.steps_for(term[3], self.labels)
-        item = np.dtype(self.ds[term[1]].dtype).itemsize
+        names = _derive.fields(term[1]) if _derive.derived(term) else [term[1]]
+        item = sum(np.dtype(self.ds[n].dtype).itemsize for n in names)
         return len(steps), len(steps) * self.lat.size * self.lon.size * item
 
     def reduce_cost(self, var: str, level: int) -> dict:
@@ -1116,10 +1119,23 @@ class GenericViewer:
             self._reduced_fields.move_to_end(key)
             return got
 
-        def one(step):
+        def field(var, step):
             with self._lock:
-                da = self._pick_levels(self._read(name, step), level)
+                da = self._pick_levels(self._read(var, step), level)
                 return da.transpose(self.lat_dim, self.lon_dim).load()
+
+        def one(step):
+            if not _derive.derived(term):
+                return field(name, step)
+            # a derived field is computed at each step, then reduced, in
+            # float64 as `_cropped` computes one
+            read = []
+
+            def operand(var, s):
+                read.append(field(var, s))
+                return np.asarray(read[-1].values, dtype=np.float64)
+            values = _derive.evaluate(name, step, operand, about=self._about(level))
+            return read[0].copy(data=values)
 
         if not confirmed:
             n, size = self._term_cost(term)
@@ -1139,6 +1155,8 @@ class GenericViewer:
         got = first.drop_vars([c for c in first.coords if c not in first.dims]) \
                    .astype(np.float64).copy(data=values)
         got.name = text                      # its units are the field's own
+        if _derive.derived(term):
+            got.attrs = {}                     # ... or, derived, not an operand's
         self._reduced_fields[key] = got
         while len(self._reduced_fields) > REDUCED_KEPT:
             self._reduced_fields.popitem(last=False)
