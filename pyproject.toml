@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "gmpas"
-version = "0.11.0"
+version = "0.11.1"
 description = "Fast plotting of MPAS output on its own native variable-resolution mesh"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -53,7 +53,7 @@ gmpas = "gmpas.cli:main"
 [project.optional-dependencies]
 # gmpas is the MPAS viewer. Its add-ons -- the lat/lon viewer, the chat, the
 # remap and mesh tools -- are their own packages, each in its own repository
-# and on PyPI: pip install gmpas-grid (likewise gmpas-chat and gmpas-tools).
+# and on PyPI: pip install ncvista (likewise gmpas-chat and gmpas-tools).
 #   calc   MetPy, for mpcalc.* calculations in scripts
 calc = ["metpy>=1.6"]
 test = ["pytest>=7.0"]

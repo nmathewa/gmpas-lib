@@ -1,5 +1,5 @@
 """The core stands alone: gmpas is the MPAS viewer, and the lat/lon viewer
-(gmpas_grid), the chat (gmpas_chat) and the tools (gmpas_tools) are add-ons
+(ncvista), the chat (gmpas_chat) and the tools (gmpas_tools) are add-ons
 it reaches only when asked, through gmpas._addons.
 
 Two checks, because one is not enough: no core module imports an add-on as
@@ -18,7 +18,7 @@ import pytest
 
 from conftest import write_mesh
 
-ADDONS = ("gmpas_grid", "gmpas_chat", "gmpas_tools")
+ADDONS = ("ncvista", "gmpas_chat", "gmpas_tools")
 CORE = Path(__file__).resolve().parents[1] / "src" / "gmpas"
 
 

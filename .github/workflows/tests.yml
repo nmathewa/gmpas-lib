@@ -2,7 +2,7 @@ name: tests
 
 # Pull requests and pushes to main. Not tags: a tag points at a commit that
 # has already been tested here, so re-running proves nothing new. Core only:
-# the add-ons (gmpas-grid, gmpas-chat, gmpas-tools) are their own
+# the add-ons (ncvista, gmpas-chat, gmpas-tools) are their own
 # repositories, with their own CI against gmpas from PyPI.
 on:
   push:
@@ -130,7 +130,7 @@ jobs:
           core/bin/gmpas info grid.nc 2> hint.txt; code=$?
           set -e
           cat hint.txt
-          test "$code" = 1 && grep -q 'pip install gmpas-grid' hint.txt
+          test "$code" = 1 && grep -q 'pip install ncvista' hint.txt
           core/bin/gmpas info "$GITHUB_WORKSPACE/docs/demo/data/demo.nc"
 
       - name: Install gmpas, with MetPy, in a clean environment

@@ -2,7 +2,7 @@
 axis, from CF markers first and names last.
 
 Core, because both readers ask it: `data.detect_kind` decides from it whether
-a file is a regular lat/lon grid, and the lat/lon viewer (gmpas_grid) opens
+a file is a regular lat/lon grid, and the lat/lon viewer (ncvista) opens
 the grid with it, so the two cannot disagree.
 """
 

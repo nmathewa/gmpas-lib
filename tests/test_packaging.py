@@ -81,4 +81,4 @@ def test_the_core_wheel_is_the_viewer_alone(tmp_path):
     with zipfile.ZipFile(_build("wheel", tmp_path)) as zf:
         tops = {n.split("/", 1)[0] for n in zf.namelist()}
     assert "gmpas" in tops
-    assert not tops & {"gmpas_grid", "gmpas_chat", "gmpas_tools"}
+    assert not tops & {"ncvista", "gmpas_chat", "gmpas_tools"}

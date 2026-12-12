@@ -86,7 +86,7 @@ def _shown(paths) -> str:
 
 def _generic_info(args) -> int:
     """A short summary of a regular lat/lon file (or run): grid, steps, fields."""
-    from gmpas_grid import GenericViewer
+    from ncvista import GenericViewer
 
     gv = GenericViewer(args.path)
     try:
@@ -290,7 +290,7 @@ def _plot_series(args) -> int:
 def _generic_plot(args) -> int:
     """`gmpas plot` on a regular lat/lon file: the same figure the viewer's
     export draws (`GenericViewer.figure`), one step."""
-    from gmpas_grid import GenericViewer
+    from ncvista import GenericViewer
 
     unsupported = [flag for flag, on in (
         ("--all-steps", args.all_steps), ("--sel", args.sel),
@@ -694,7 +694,7 @@ def _generic_view(args) -> int:
     and a `Source.handler` is any BaseHTTPRequestHandler subclass, which
     `viewer._handler(generic_viewer, PAGE)` already is.
     """
-    from gmpas_grid import GenericViewer
+    from ncvista import GenericViewer
 
     from .dashboard import Source, serve
     from .viewer import PAGE, _handler

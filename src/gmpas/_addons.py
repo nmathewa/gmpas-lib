@@ -4,7 +4,7 @@ The core is the MPAS viewer. Three parts are add-ons, each its own package on
 PyPI, built from packages/ in the same repository (`install_line` gives the
 command):
 
-    gmpas_grid    gmpas-grid     the lat/lon netCDF and Zarr viewer
+    ncvista       ncvista        the lat/lon netCDF and Zarr viewer
     gmpas_chat    gmpas-chat     the chat panel, with API models
     gmpas_tools   gmpas-tools    remap, scrip and the mesh preparation tools
 
@@ -20,7 +20,7 @@ import importlib.util
 
 #: add-on -> (its package, its name on PyPI, what it is for)
 ADDONS = {
-    "grid": ("gmpas_grid", "gmpas-grid", "lat/lon netCDF and Zarr files"),
+    "grid": ("ncvista", "ncvista", "lat/lon netCDF and Zarr files"),
     "chat": ("gmpas_chat", "gmpas-chat", "the chat panel and its routes"),
     "tools": ("gmpas_tools", "gmpas-tools", "remap and the mesh preparation tools"),
 }
