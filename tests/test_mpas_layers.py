@@ -147,10 +147,12 @@ def _png(data: bytes):
 
 def test_every_layer_kind_draws_on_a_run(viewer, monkeypatch):
     from gmpas import layers as L
+    from gmpas import naturalearth
 
     # Natural Earth fetches are network I/O; features are drawn from what the
-    # environment already has
-    monkeypatch.setattr(L, "_ensure_natural_earth", lambda *a: None)
+    # environment already has, and one not there is left out
+    monkeypatch.setattr(naturalearth, "_fetch", lambda *a: "no network in tests")
+    monkeypatch.setattr(naturalearth, "_warned", True)
     for kind, spec in L.LAYER_KINDS.items():
         if spec["group"] == "feature" and kind not in ("coastlines", "gridlines"):
             continue

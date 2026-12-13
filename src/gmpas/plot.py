@@ -46,7 +46,6 @@ def _frame(box, central_lon: float = 0.0):
 def _basemap(mesh: MpasMesh, style: Style, extent, central_lon: float = 0.0,
              coastlines: bool = True):
     import cartopy.crs as ccrs
-    import cartopy.feature as cfeature
     import matplotlib.pyplot as plt
 
     box = resolve_extent(mesh, extent)
@@ -57,7 +56,13 @@ def _basemap(mesh: MpasMesh, style: Style, extent, central_lon: float = 0.0,
                            constrained_layout=True)
 
     if coastlines:
-        ax.add_feature(cfeature.COASTLINE, linewidth=style.coastline_lw)
+        from . import naturalearth
+        from .viewer import coast_scale
+
+        width = abs(box[1] - box[0])
+        scale = naturalearth.pick("physical", "coastline", coast_scale(width))
+        if scale:                   # offline with none on disk: no coast, said once
+            ax.coastlines(resolution=scale, linewidth=style.coastline_lw)
     gl = ax.gridlines(draw_labels=True, linewidth=style.gridline_lw,
                       linestyle="--", alpha=0.5)
     gl.top_labels = gl.right_labels = False

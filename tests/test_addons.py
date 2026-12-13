@@ -1,5 +1,5 @@
 """The core stands alone: gmpas is the MPAS viewer, and the lat/lon viewer
-(ncvista), the chat (gmpas_chat) and the tools (gmpas_tools) are add-ons
+(ncvista), the chat (ncchat) and the tools (gmpas_tools) are add-ons
 it reaches only when asked, through gmpas._addons.
 
 Two checks, because one is not enough: no core module imports an add-on as
@@ -18,7 +18,7 @@ import pytest
 
 from conftest import write_mesh
 
-ADDONS = ("ncvista", "gmpas_chat", "gmpas_tools")
+ADDONS = ("ncvista", "ncchat", "gmpas_tools")
 CORE = Path(__file__).resolve().parents[1] / "src" / "gmpas"
 
 
@@ -120,7 +120,10 @@ def test_without_the_chat_addon_there_is_no_chat_panel(tmp_path):
         "    print(json.load(e)['error'])\n"
         "srv.shutdown(); v.close()\n")
     assert out.returncode == 0, out.stderr[-2000:]
-    assert "pip install gmpas-chat" in out.stdout
+    # the chat is private: said so, and no install line for a name anyone
+    # could register on PyPI
+    assert "private add-on (ncchat)" in out.stdout
+    assert "pip install" not in out.stdout
 
 
 def test_a_metpy_call_without_metpy_names_the_extra():
@@ -171,12 +174,20 @@ def test_an_addon_built_for_another_api_is_refused_with_its_install_line(monkeyp
 
     from gmpas import _addons
 
-    fake = types.ModuleType("gmpas_chat")
+    fake = types.ModuleType("ncvista")
     fake.CORE_API = _addons.API + 1
-    monkeypatch.setitem(sys.modules, "gmpas_chat", fake)
+    monkeypatch.setitem(sys.modules, "ncvista", fake)
+    with pytest.raises(_addons.MissingAddon) as err:
+        _addons.require("grid")
+    assert f"API {_addons.API + 1}" in str(err.value)
+    assert "pip install --upgrade ncvista" in str(err.value)
+    fake.CORE_API = _addons.API
+    assert _addons.require("grid") is fake
+
+    # a private add-on is told to update, without naming a PyPI package
+    chat = types.ModuleType("ncchat")
+    chat.CORE_API = _addons.API + 1
+    monkeypatch.setitem(sys.modules, "ncchat", chat)
     with pytest.raises(_addons.MissingAddon) as err:
         _addons.require("chat")
-    assert f"API {_addons.API + 1}" in str(err.value)
-    assert "pip install --upgrade gmpas-chat" in str(err.value)
-    fake.CORE_API = _addons.API
-    assert _addons.require("chat") is fake
+    assert "update the add-on" in str(err.value) and "pip install" not in str(err.value)

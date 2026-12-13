@@ -375,6 +375,17 @@ def _plot_single(args) -> int:
     return 0
 
 
+def _fetch_coastlines(args) -> int:
+    """Fetch every map layer at every scale: on a machine with internet,
+    before gmpas is used where there is none (an HPC compute node)."""
+    from . import naturalearth
+
+    missing = naturalearth.fetch_all()
+    if missing:
+        print(f"gmpas: {missing} layer(s) could not be fetched", file=sys.stderr)
+    return 1 if missing else 0
+
+
 def _scrip(args) -> int:
     from gmpas_tools.scrip import coverage_of, write_scrip
 
@@ -945,6 +956,15 @@ def build_parser() -> argparse.ArgumentParser:
     o.add_argument("-j", "--jobs", type=int, default=0,
                    help="parallel workers for --all-steps (default: all cores)")
     o.set_defaults(func=_plot)
+
+    f = sub.add_parser("fetch-coastlines",
+                       help="fetch the coastlines and map features once, for offline use",
+                       description="Fetch the coastlines and map features (Natural "
+                                   "Earth) at every scale, on a machine with internet, "
+                                   "for use where there is none. They go to cartopy's "
+                                   "data folder; set CARTOPY_DATA_DIR to read them from "
+                                   "a copied folder instead.")
+    f.set_defaults(func=_fetch_coastlines)
 
     c = sub.add_parser("scrip", help="write the mesh as a SCRIP grid file")
     common(c)

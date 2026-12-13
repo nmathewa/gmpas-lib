@@ -1276,7 +1276,12 @@ def _draw(viewer, fig, stack: dict, time: int, level: int, extent):
                 # degrees wide, 10m below, nothing fetched that is not on disk
                 from .viewer import coast_scale
                 opts = {**opts, "resolution": coast_scale(float(box[1] - box[0]))}
-            _ensure_natural_earth(category, name, opts["resolution"])
+            from . import naturalearth
+
+            scale = naturalearth.pick(category, name, opts["resolution"])
+            if scale is None:
+                continue                 # not to be had here: left out, said once
+            opts = {**opts, "resolution": scale}
             if kind == "coastlines":
                 ax.coastlines(resolution=opts["resolution"], color=opts["color"],
                               linewidth=opts["linewidth"], alpha=alpha, zorder=z)
@@ -1450,20 +1455,3 @@ def _nice(x: float) -> float:
         if step * mag <= x:
             return step * mag
     return mag
-
-
-def _ensure_natural_earth(category: str, name: str, resolution: str) -> None:
-    """Fetch a Natural Earth layer now, so a missing one is a message, not a
-    traceback from inside savefig. cartopy downloads on first use; on an
-    offline HPC node that download fails, and the fix is to pre-fetch it."""
-    import cartopy
-    from cartopy.io import shapereader
-
-    try:
-        shapereader.natural_earth(resolution=resolution, category=category, name=name)
-    except Exception as exc:
-        raise ValueError(
-            f"the Natural Earth layer {name!r} at {resolution} is not available: {exc}. "
-            f"cartopy downloads it on first use; offline, fetch it once on a machine "
-            f"with internet into {cartopy.config['data_dir']}"
-        ) from None

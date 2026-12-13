@@ -2,7 +2,7 @@ name: tests
 
 # Pull requests and pushes to main. Not tags: a tag points at a commit that
 # has already been tested here, so re-running proves nothing new. Core only:
-# the add-ons (ncvista, gmpas-chat, gmpas-tools) are their own
+# the add-ons (ncvista, ncchat, gmpas-tools) are their own
 # repositories, with their own CI against gmpas from PyPI.
 on:
   push:

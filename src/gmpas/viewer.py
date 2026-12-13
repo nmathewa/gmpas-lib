@@ -42,7 +42,7 @@ from urllib.parse import parse_qs, parse_qsl, urlencode, urlparse
 
 import numpy as np
 
-from . import _addons, timing
+from . import _addons, naturalearth, timing
 from . import colour as _colour
 from . import data as _data
 from . import derive as _derive
@@ -210,11 +210,12 @@ def _overlay_projected(extent, nx: int, ny: int, crs) -> bytes:
     fig = plt.figure(figsize=(nx / 100, ny / 100), dpi=100)
     ax = _projected_axes(fig, extent, crs)
     # the scale follows the width on the ground, about a degree per 111 km
-    coast = cfeature.NaturalEarthFeature("physical", "coastline",
-                                         coast_scale(abs(x1 - x0) / 111_000.0),
-                                         facecolor="none")
-    ax.add_feature(coast, linewidth=1.8, edgecolor="#ffffff", alpha=0.45)
-    ax.add_feature(coast, linewidth=0.7, edgecolor="#111")
+    scale = naturalearth.pick("physical", "coastline", coast_scale(abs(x1 - x0) / 111_000.0))
+    if scale:
+        coast = cfeature.NaturalEarthFeature("physical", "coastline", scale,
+                                             facecolor="none")
+        ax.add_feature(coast, linewidth=1.8, edgecolor="#ffffff", alpha=0.45)
+        ax.add_feature(coast, linewidth=0.7, edgecolor="#111")
     ax.patch.set_alpha(0)
     ax.spines["geo"].set_visible(False)
     buf = io.BytesIO()
@@ -406,7 +407,9 @@ def _coast_on_disk(scale: str) -> bool:
     try:
         d = Downloader.from_config(("shapefiles", "natural_earth", scale,
                                     "physical", "coastline"))
-        return bool(d.pre_downloaded_path(fmt)) or Path(d.target_path(fmt)).exists()
+        # pre_downloaded_path is where such a file would be, whether or not it is
+        pre = d.pre_downloaded_path(fmt)
+        return bool(pre and Path(pre).exists()) or Path(d.target_path(fmt)).exists()
     except Exception:
         return False
 
@@ -471,11 +474,12 @@ def _overlay(extent, nx: int, ny: int, crs=None) -> bytes:
 
     # a light halo under the dark line: without it a coast vanishes over
     # the dark end of a colormap (land at 0 in viridis is near-black)
-    coast = cfeature.NaturalEarthFeature("physical", "coastline",
-                                         coast_scale(lon_max - lon_min),
-                                         facecolor="none")
-    ax.add_feature(coast, linewidth=1.8, edgecolor="#ffffff", alpha=0.45)
-    ax.add_feature(coast, linewidth=0.7, edgecolor="#111")
+    scale = naturalearth.pick("physical", "coastline", coast_scale(lon_max - lon_min))
+    if scale:                       # offline with none on disk: no coast, said once
+        coast = cfeature.NaturalEarthFeature("physical", "coastline", scale,
+                                             facecolor="none")
+        ax.add_feature(coast, linewidth=1.8, edgecolor="#ffffff", alpha=0.45)
+        ax.add_feature(coast, linewidth=0.7, edgecolor="#111")
     ax.patch.set_alpha(0)
     ax.spines["geo"].set_visible(False)
 

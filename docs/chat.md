@@ -77,11 +77,6 @@ figure(title="925 hPa", look="ferret")
 
 You can also use the optional LLM-based chat tool.
 
-To install:
-```bash
-pip install "git+https://github.com/nmathewa/gmpas-lib@chat#subdirectory=packages/gmpas-chat"
-```
-
 <video width="100%" autoplay loop muted playsinline controls>
   <source src="_static/gmpas-chat.webm" type="video/webm">
   <source src="_static/gmpas-chat.mp4" type="video/mp4">

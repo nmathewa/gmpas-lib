@@ -1,12 +1,11 @@
 """The optional parts of gmpas, and how the core reaches them.
 
-The core is the MPAS viewer. Three parts are add-ons, each its own package on
-PyPI, built from packages/ in the same repository (`install_line` gives the
-command):
+The core is the MPAS viewer. Three parts are add-ons, each its own package
+in its own repository (`install_line` gives the command):
 
-    ncvista       ncvista        the lat/lon netCDF and Zarr viewer
-    gmpas_chat    gmpas-chat     the chat panel, with API models
-    gmpas_tools   gmpas-tools    remap, scrip and the mesh preparation tools
+    ncvista       on PyPI as ncvista        the lat/lon netCDF and Zarr viewer
+    ncchat        private, not released     the chat panel, with API models
+    gmpas_tools   on PyPI as gmpas-tools    remap, scrip and the mesh preparation tools
 
 The core never imports an add-on at module level (tests/test_addons.py holds
 it to that): it asks for one here, when a command or a file needs it, and a
@@ -18,10 +17,12 @@ from __future__ import annotations
 import importlib
 import importlib.util
 
-#: add-on -> (its package, its name on PyPI, what it is for)
+#: add-on -> (its package, its name on PyPI or None for a private one, what it
+#: is for). A private add-on is never named with an install line: its name is
+#: free on PyPI, and gmpas must not send anyone to whoever registers it.
 ADDONS = {
     "grid": ("ncvista", "ncvista", "lat/lon netCDF and Zarr files"),
-    "chat": ("gmpas_chat", "gmpas-chat", "the chat panel and its routes"),
+    "chat": ("ncchat", None, "the chat panel and its routes"),
     "tools": ("gmpas_tools", "gmpas-tools", "remap and the mesh preparation tools"),
 }
 
@@ -36,8 +37,9 @@ API = 1
 
 
 def install_line(addon: str) -> str:
-    """The command that installs an add-on, from PyPI."""
-    return f"pip install {ADDONS[addon][1]}"
+    """The command that installs an add-on from PyPI, or "" for a private one."""
+    released = ADDONS[addon][1]
+    return f"pip install {released}" if released else ""
 
 
 class MissingAddon(ModuleNotFoundError):
@@ -46,6 +48,8 @@ class MissingAddon(ModuleNotFoundError):
 
 def hint(addon: str) -> str:
     package, _, what = ADDONS[addon]
+    if not install_line(addon):
+        return f"{what} are a private add-on ({package}), not part of the public gmpas"
     return f"{what} need the {package} add-on: {install_line(addon)}"
 
 
@@ -68,8 +72,9 @@ def require(addon: str, module: str = ""):
         if built_for != API:
             raise MissingAddon(
                 f"{package} was built for gmpas add-on API {built_for}, and this gmpas "
-                f"({_core_version()}) offers {API}: update the add-on with "
-                f"pip install --upgrade {ADDONS[addon][1]}", name=package)
+                f"({_core_version()}) offers {API}: update the add-on"
+                + (f" with pip install --upgrade {ADDONS[addon][1]}"
+                   if ADDONS[addon][1] else ""), name=package)
         return importlib.import_module(name)
     except ModuleNotFoundError as exc:
         if isinstance(exc, MissingAddon):
