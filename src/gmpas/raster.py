@@ -88,6 +88,31 @@ def _rasterize(mesh, values, extent, nx, ny, mask_outside):
         _, idx = mesh.tree().query(pts, workers=-1)
         return values[idx].reshape(ny, nx), lon, lat
 
+    idx, too_far = _pixel_cells(mesh, pts)
+    img = values[idx].reshape(ny, nx)
+    return np.where(too_far.reshape(ny, nx), np.nan, img), lon, lat
+
+
+def rasterize_vertices(mesh: MpasMesh, values: np.ndarray,
+                       extent: tuple[float, float, float, float] | None = None,
+                       nx: int = 1600, ny: int = 900):
+    """`rasterize` for a field on vertices: each pixel takes the vertex whose
+    triangle holds it (gmpas.vertices), blank where the map has no cell."""
+    from . import vertices as _vertices
+
+    extent = extent or mesh.extent
+    lon, lat = target_grid(extent, nx, ny)
+    pts = grid_points(extent, nx, ny)
+    idx, too_far = _pixel_cells(mesh, pts)
+    on = ~too_far
+    vidx = np.zeros(idx.shape, dtype=np.int64)
+    vidx[on] = _vertices.pick(mesh, _vertices.load(mesh), pts[on], idx[on])
+    img = np.asarray(values, dtype=np.float64)[vidx].reshape(ny, nx)
+    return np.where(too_far.reshape(ny, nx), np.nan, img), lon, lat
+
+
+def _pixel_cells(mesh: MpasMesh, pts: np.ndarray):
+    """The cell under each pixel, and which pixels are off the mesh."""
     # A cell's own radius, in metres, converted to an angle on the sphere this
     # mesh is actually on -- not on Earth. Reduced-radius ("small planet") runs
     # are a real MPAS configuration, and dividing their metres by Earth's
@@ -107,10 +132,7 @@ def _rasterize(mesh, values, extent, nx, ny, mask_outside):
     # points with no neighbour inside the bound come back as idx == nCells
     missing = idx >= mesh.n_cells
     idx = np.where(missing, 0, idx)
-
-    img = values[idx].reshape(ny, nx)
-    too_far = missing | (dist > 2.0 * radius[idx])
-    return np.where(too_far.reshape(ny, nx), np.nan, img), lon, lat
+    return idx, missing | (dist > 2.0 * radius[idx])
 
 
 def should_raster(mesh: MpasMesh, method: str = "auto") -> bool:

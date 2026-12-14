@@ -177,13 +177,36 @@ def cell_field(mesh: MpasMesh, values: np.ndarray, *, style: Style | None = None
     return fig, ax
 
 
+def vertex_field(mesh: MpasMesh, values: np.ndarray, *, style: Style | None = None,
+                 cmap: str = "", vmin=None, vmax=None, symmetric: bool = False,
+                 robust: bool = True, extent=None, central_lon: float = 0.0,
+                 label: str = "", title: str = "", nx: int = 1600, ny: int = 900,
+                 norm=None, extend: str = "neither"):
+    """Fill each vertex's triangle (the three cell centres around it) with
+    the vertex's own value: vorticity, where MPAS writes it. Drawn on a pixel
+    grid, each pixel the vertex whose triangle holds it (gmpas.vertices)."""
+    from .raster import rasterize_vertices
+
+    style = style or Style()
+    values = np.asarray(values).squeeze()
+    lo, hi = _limits(values, vmin, vmax, symmetric, robust)
+    cmap = cmap or (CMAPS["anomaly"] if symmetric else CMAPS["sequential"])
+    _palettes(cmap)
+    box = resolve_extent(mesh, extent)
+    img, _, _ = rasterize_vertices(mesh, values, box, nx=nx, ny=ny)
+    return _cell_field_raster(mesh, values, style, cmap, lo, hi, extent, central_lon,
+                              label, title, nx, ny, norm, extend, img=img)
+
+
 def _cell_field_raster(mesh, values, style, cmap, lo, hi, extent, central_lon,
-                       label, title, nx, ny, norm=None, extend="neither"):
-    """Raster path: cost scales with pixels, not with cell count."""
+                       label, title, nx, ny, norm=None, extend="neither", img=None):
+    """Raster path: cost scales with pixels, not with cell count. `img`, when
+    given, is the image already sampled (a vertex field's)."""
     box = resolve_extent(mesh, extent)
     # rasterize works in geographic degrees and is happy past +180, since the
     # pixel centres go straight through cos/sin onto the sphere
-    img, _, _ = rasterize(mesh, values, box, nx=nx, ny=ny)
+    if img is None:
+        img, _, _ = rasterize(mesh, values, box, nx=nx, ny=ny)
 
     fig, ax = _basemap(mesh, style, extent, central_lon)
     _, src, framed = _frame(box, central_lon)

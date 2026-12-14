@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import time
 from http.server import BaseHTTPRequestHandler
 
 import numpy as np
@@ -162,6 +163,11 @@ def test_a_lowercase_time_dimension_drives_time_not_the_slider(tmp_path):
 
     v = Viewer(run, mesh_path=str(mesh), nx=20, ny=20)
     try:
+        # the files after the first are counted in the background; until that
+        # is done each counts as one step, so a busy machine saw 3 + 1
+        deadline = time.time() + 30
+        while v.series.scanning and time.time() < deadline:
+            time.sleep(0.02)
         row = next(r for r in v.describe()["variables"] if r["name"] == "theta")
         assert row["static"] is False
         assert row["dim"] == "nVertLevels"

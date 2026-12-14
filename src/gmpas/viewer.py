@@ -103,6 +103,15 @@ KIND_CAPS = {
                "probe": False, "gif": True, "data": False},
 }
 
+def _in_box(lon, lat, values, extent) -> np.ndarray:
+    """Which points (cell centres or vertices) are in `extent` and have a value."""
+    w, e, s, n = (float(v) for v in extent)
+    inside = (lat >= s) & (lat <= n) & np.isfinite(values)
+    if e - w < 360.0:
+        inside &= ((lon - w) % 360.0) <= (e - w)
+    return inside
+
+
 def _extreme(values, inside, lon, lat, what: str) -> dict:
     """The answer `Viewer.extreme` and `GenericViewer.extreme` share."""
     if what not in ("max", "min"):
@@ -549,6 +558,9 @@ class Viewer:
         # thread at a time regardless of whether they shared a key, even
         # though ThreadingHTTPServer already gives each request its own.
         self._views = BuildCache()
+        # the mesh's dual, for vertex fields: read on first use (gmpas.vertices)
+        self._vertices = None
+        self._vertex_lock = threading.Lock()
         self._overlays = BuildCache()
         # point series: read on a background thread, polled through 202
         self._jobs = _jobs.Jobs(name="gmpas-series")
@@ -564,6 +576,26 @@ class Viewer:
 
     def plottable_cell_vars(self) -> list[str]:
         return self.series.variables("nCells")
+
+    def vertex_vars(self) -> list[str]:
+        """Fields on vertices (vorticity): drawn on their own triangles."""
+        return self.series.variables("nVertices")
+
+    def _not_on_vertices(self, var: str, what: str) -> None:
+        """Refuse what vertex fields cannot do yet, by name."""
+        if var in self.vertex_vars():
+            raise ValueError(f"{var!r} is on vertices: for now a vertex field is "
+                             f"drawn as a map, clicked and asked for its largest "
+                             f"or smallest value; {what} is not offered yet")
+
+    def vertices(self):
+        """The mesh's dual (gmpas.vertices), built on first use and kept."""
+        from . import vertices as _vertices
+
+        with self._vertex_lock:
+            if self._vertices is None:
+                self._vertices = _vertices.load(self.mesh)
+            return self._vertices
 
     def describe(self) -> dict:
         out = []
@@ -598,6 +630,20 @@ class Viewer:
                 out[-1]["spatial"] = True
                 out[-1]["kinds"] = ["map", "hovmoller"] + (
                     ["section"] if out[-1]["levels"] > 1 else []) + ["layers", "hist"]
+        for name in self.vertex_vars():
+            da = self.series.dataarray(name, 0)
+            if _data.time_axis(da) is None:
+                continue                      # mesh furniture, not a field
+            attrs = _variables.filled(name, dict(da.attrs), "mpas")
+            out.append({
+                "name": name, "label": _data.field_label(da, attrs),
+                "units": str(attrs.get("units", "")),
+                "units_source": attrs.get("units_source", ""),
+                "static": False, "levels": self._level_span(da),
+                "dim": (_data.level_dims(da) or [""])[0],
+                "pinned": _data.level_dims(da)[1:],
+                # drawn on its own triangles: a map, a click and an extreme
+                "element": "vertex", "spatial": True, "kinds": ["map"]})
         out.sort(key=lambda v: (v["static"], v["name"]))
         first = self.series.files[0].name
         title = (first if self.series.n_files == 1
@@ -656,6 +702,32 @@ class Viewer:
         return self._views.get(key + pkey, lambda: ViewIndex(
             self.mesh, extent, nx, ny, crs=make_crs(*proj)))
 
+    def vertex_view(self, extent, nx=None, ny=None, proj=None) -> ViewIndex:
+        """`view` for a vertex field: the same pixels, each given the vertex
+        whose triangle holds it (gmpas.vertices.pick). Kept with the views."""
+        import copy
+
+        from . import vertices as _vertices
+
+        nx, ny = nx or self.nx, ny or self.ny
+        cells = self.view(extent, nx, ny, proj)
+        key = ("vertex", *(round(float(v), 6) for v in extent), nx, ny) + \
+            (_proj_key(proj) if proj is not None else ())
+
+        def build():
+            if proj is None:
+                pts = grid_points(tuple(extent), nx, ny)
+            else:
+                from .projection import make_crs, projected_points
+                pts, _ = projected_points(make_crs(*proj), tuple(extent), nx, ny)
+            on = ~cells.blank.ravel()
+            idx = np.zeros(cells.idx.shape, dtype=np.int64)
+            idx[on] = _vertices.pick(self.mesh, self.vertices(), pts[on], cells.idx[on])
+            out = copy.copy(cells)
+            out.idx = idx
+            return out
+        return self._views.get(key, build)
+
     def overlay(self, extent, nx=None, ny=None, proj=None) -> bytes:
         nx, ny = nx or self.nx, ny or self.ny
         key = (*(round(float(v), 6) for v in extent), nx, ny)
@@ -712,12 +784,15 @@ class Viewer:
         variable costs one cheap elementwise numpy op on top of ordinary
         (cached) reads, nothing more.
         """
-        if var in self.plottable_cell_vars():
+        if var in self.plottable_cell_vars() or var in self.vertex_vars():
             return self.series.values(var, step=time, level=level,
                                       sel=self._pins(var))
         return self._derived(var, time, level)
 
     def _derived(self, expr: str, time: int, level: int) -> np.ndarray:
+        for name in self.vertex_vars():
+            if re.search(rf"\b{re.escape(name)}\b", expr):
+                self._not_on_vertices(name, "an expression with it")
         """Evaluate a derived-variable expression against the fixed grammar
         in `derive` -- never eval()/exec(). Every field operand is read
         through `Series.values()`, as a real name would be."""
@@ -752,6 +827,7 @@ class Viewer:
     def reduce_cost(self, var: str, level: int) -> dict:
         """What drawing `var` would read for its fields reduced over time that
         are not built yet: {"steps", "bytes", "done"}."""
+        self._not_on_vertices(var, "a reduction over time")
         try:
             plan = _derive.parse(var, self.plottable_cell_vars())
         except KeyError:
@@ -861,7 +937,8 @@ class Viewer:
         """A map frame. Without `colour` options this is what it always was,
         byte for byte; with them the indexed encoder draws it and `meta` comes
         back holding the bar the page should draw beside it."""
-        view = self.view(extent, nx, ny, proj)
+        view = self.vertex_view(extent, nx, ny, proj) if var in self.vertex_vars() \
+            else self.view(extent, nx, ny, proj)
         values = self.values(var, time, level)
         # the plain path does not need the mask, so it does not build one
         on_grid = None
@@ -887,6 +964,7 @@ class Viewer:
         coastlines, a labelled colorbar and a title -- the things a screenshot
         of the viewer does not give you.
         """
+        self._not_on_vertices(var, "a figure export")
         import matplotlib
         matplotlib.use("Agg")
 
@@ -1114,6 +1192,7 @@ class Viewer:
     def hovmoller_progress(self, var: str, level: int, hov: dict | None, extent) -> dict:
         """Where a Hovmöller stands, starting it if nothing has: done, running or
         error. Never blocks; the page polls this through HTTP 202."""
+        self._not_on_vertices(var, "a Hovmöller")
         band, lons, steps = self._hov_request(var, level, hov, extent)
         key = (var, int(level), band, lons, steps, len(self.series))
         return self._hov_jobs.progress(key, steps[1] - steps[0] + 1,
@@ -1121,6 +1200,7 @@ class Viewer:
 
     def hovmoller(self, var: str, level: int, hov: dict | None, extent):
         """The finished Hovmöller, waiting for its job if one is reading it."""
+        self._not_on_vertices(var, "a Hovmöller")
         band, lons, steps = self._hov_request(var, level, hov, extent)
         key = (var, int(level), band, lons, steps, len(self.series))
         return self._hov_jobs.result(key, steps[1] - steps[0] + 1,
@@ -1182,19 +1262,15 @@ class Viewer:
     def _in_view(self, values, extent) -> np.ndarray:
         """Which cells have their centre in `extent` and a value: the cells a
         question or a histogram of the view is about."""
-        w, e, s, n = (float(v) for v in extent)
-        lon = np.asarray(self.mesh.lon_cell)
-        lat = np.asarray(self.mesh.lat_cell)
-        inside = (lat >= s) & (lat <= n) & np.isfinite(values)
-        if e - w < 360.0:
-            inside &= ((lon - w) % 360.0) <= (e - w)
-        return inside
+        return _in_box(np.asarray(self.mesh.lon_cell), np.asarray(self.mesh.lat_cell),
+                       values, extent)
 
     def _render_hist(self, var, time, level, extent, figsize, dpi) -> bytes:
         """The values of the cells in view, counted as xarray's `.plot.hist`
         counts them: one count per cell, whatever its area. On a mesh whose
         cells vary in size the fine region counts for more than its area, and
         the figure says so."""
+        self._not_on_vertices(var, "a histogram")
         import matplotlib
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
@@ -1286,6 +1362,7 @@ class Viewer:
     def section(self, var: str, time: int, extent, sec=None):
         """The section on screen: the path asked for, or west to east through
         the middle of the view."""
+        self._not_on_vertices(var, "a vertical section")
         from . import native
 
         if sec is None:
@@ -1336,6 +1413,19 @@ class Viewer:
         if cell < 0:
             return {"cell": -1, "value": float("nan"),
                     "lon": float(lon), "lat": float(lat)}
+        if var in self.vertex_vars():
+            # the vertex whose triangle holds the point; "cell" stays the cell
+            # the point is in, so nothing reading it is told a vertex number
+            from . import native
+            from . import vertices as _vertices
+
+            verts = self.vertices()
+            v = int(_vertices.pick(self.mesh, verts, native._unit(lon, lat)[None],
+                                   np.array([cell]))[0])
+            return {"element": "vertex", "vertex": v, "cell": cell,
+                    "value": float(self.values(var, time, level)[v]),
+                    "lon": round(float(verts.lon_vertex[v]), 4),
+                    "lat": round(float(verts.lat_vertex[v]), 4)}
         value = float(self.values(var, time, level)[cell])
         return {"cell": cell, "value": value,
                 "lon": round(float(self.mesh.lon_cell[cell]), 4),
@@ -1345,12 +1435,20 @@ class Viewer:
         """The largest (or smallest) value among the cells in `extent`, and
         the cell that holds it: {value, cell, lon, lat, cells}."""
         values = np.asarray(self.values(var, time, level), dtype=np.float64)
+        if var in self.vertex_vars():
+            verts = self.vertices()
+            lon, lat = np.asarray(verts.lon_vertex), np.asarray(verts.lat_vertex)
+            out = _extreme(values, _in_box(lon, lat, values, extent), lon, lat, what)
+            out["element"] = "vertex"
+            out["vertex"] = out.pop("cell")
+            return out
         inside = self._in_view(values, extent)
         return _extreme(values, inside, np.asarray(self.mesh.lon_cell),
                         np.asarray(self.mesh.lat_cell), what)
 
     def profile_at_point(self, lon, lat, var, time) -> dict:
         """The clicked cell's column: its value on every level, at one step."""
+        self._not_on_vertices(var, "a profile")
         from . import native
 
         if var not in self.plottable_cell_vars():
@@ -1372,6 +1470,7 @@ class Viewer:
         one open per step however small each read is, and the page polls
         through HTTP 202 rather than holding a request open for it.
         """
+        self._not_on_vertices(var, "a time series")
         if var not in self.plottable_cell_vars():
             raise ValueError(
                 f"{var!r} is a derived expression -- a time series of it would "

@@ -292,9 +292,12 @@ def test_use_mesh_attaches_one_after_the_fact(tmp_path, simple_mesh_file):
     ds.close()
 
 
-def test_vertex_fields_are_refused_with_a_reason(diag_beside_mesh):
+def test_a_vertex_field_on_a_mesh_without_its_dual_says_what_is_missing(
+        diag_beside_mesh):
+    """Vertex fields are drawn on each vertex's triangle (gmpas.vertices),
+    which needs cellsOnVertex; this synthetic mesh has none, and says so."""
     ds = open_mpas(diag_beside_mesh)
-    with pytest.raises(NotImplementedError, match="dual triangle mesh"):
+    with pytest.raises(ValueError, match="cellsOnVertex"):
         ds.mpas.plot("vorticity")
     ds.close()
 
