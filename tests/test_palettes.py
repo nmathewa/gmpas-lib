@@ -160,3 +160,14 @@ def test_bands_keep_the_field_maximum_inside_the_last_band():
 def test_scale_builds_the_asked_norm(opts, kind):
     _, norm, edges = P.scale({"cmap": "viridis", **opts}, 1.0, 100.0)
     assert type(norm).__name__ == kind and edges is None
+
+
+def test_the_common_palettes_come_first_and_only_those_installed(monkeypatch):
+    from gmpas import colour
+
+    picked = colour.picker()
+    assert list(picked)[0] == "common" and picked["common"][0] == "viridis"
+    names = [n for group in picked.values() for n in group]
+    assert len(names) == len(set(names))                 # none offered twice
+    monkeypatch.setattr(P, "_import_cmocean", lambda: None)
+    assert not [n for n in colour.picker()["common"] if n.startswith("cmo.")]

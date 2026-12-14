@@ -3273,7 +3273,7 @@ async function boot(){
   M = await (await fetch("api/meta")).json();
   $("#title").textContent = M.file;
   if(M.palettes){                      // --generic: palettes grouped by their source
-    const names={matplotlib:"matplotlib", cmocean:"cmocean",
+    const names={common:"common", matplotlib:"matplotlib", cmocean:"cmocean",
                  ferret:"Ferret", grads:"GrADS"};
     Object.entries(M.palettes).forEach(([group, list])=>{
       if(!list.length) return;

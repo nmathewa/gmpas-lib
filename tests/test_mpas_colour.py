@@ -58,8 +58,12 @@ def test_the_mpas_page_is_offered_every_palette_and_the_colour_options(viewer):
     meta = viewer.describe()
     assert {"viridis", "ferret.rnb2", "grads.rainbow"} <= set(meta["cmaps"])
     assert set(meta["ramps"]) == set(meta["cmaps"])
-    assert set(meta["palettes"]) == {"matplotlib", "cmocean", "ferret", "grads"}
-    assert meta["palettes"]["matplotlib"] == list(CMAPS)
+    assert list(meta["palettes"]) == ["common", "matplotlib", "cmocean", "ferret", "grads"]
+    # the common ones first, viridis first of all (the default); none twice
+    assert meta["cmaps"][0] == "viridis" and meta["palettes"]["common"][:2] == \
+        ["viridis", "RdBu_r"]
+    assert len(meta["cmaps"]) == len(set(meta["cmaps"]))
+    assert set(CMAPS) <= set(meta["cmaps"])
     assert {"bands", "reverse", "under_color", "over_color", "missing_color"} <= \
         set(meta["colour_options"])
 

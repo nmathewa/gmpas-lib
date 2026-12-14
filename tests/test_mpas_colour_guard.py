@@ -103,6 +103,11 @@ def test_the_mpas_viewer_still_describes_its_own_shape(tmp_path):
                          "projections", "variables"}
     assert set(meta["kind_labels"]) == set(meta["kind_caps"]) \
         == {"map", "hovmoller", "section", "layers", "hist"}
-    assert meta["cmaps"][:len(CMAPS)] == CMAPS          # matplotlib first, in order
+    # the common palettes first (viridis, the default, first of all), then the
+    # rest by source; every matplotlib one is still offered
+    from gmpas.colour import picker
+    assert meta["cmaps"][0] == "viridis"
+    assert meta["cmaps"][:len(picker()["common"])] == picker()["common"]
+    assert set(CMAPS) <= set(meta["cmaps"])
     assert set(meta["variables"][0]) == {"name", "label", "units", "units_source",
                                          "static", "levels", "dim", "pinned"}

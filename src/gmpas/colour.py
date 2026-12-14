@@ -100,10 +100,29 @@ def centred(lo: float, hi: float, colour=None, vmin=None, vmax=None):
     return lo, hi
 
 
+#: The palettes most used for weather and climate fields, offered first: a
+#: sequential default, diverging ones for anomalies, cmocean's for temperature
+#: and rain. viridis stays first, so it stays the default.
+COMMON = ("viridis", "RdBu_r", "turbo", "cmo.thermal", "cmo.balance", "coolwarm",
+          "Blues", "cmo.rain", "BrBG", "Spectral_r")
+
+
 def groups() -> dict[str, list[str]]:
     """Every offered palette, by where it came from."""
     palettes.register()
     return palettes.groups()
+
+
+def picker() -> dict[str, list[str]]:
+    """The palettes in the order the page offers them: the common ones first
+    (those this install has), then each source's own, without repeats."""
+    by_source = groups()
+    have = {n for group in by_source.values() for n in group}
+    common = [n for n in COMMON if n in have]
+    out = {"common": common}
+    for source, names in by_source.items():
+        out[source] = [n for n in names if n not in common]
+    return out
 
 
 @functools.lru_cache(maxsize=1)
@@ -119,7 +138,7 @@ def describe() -> dict:
     """
     from .viewer import ramp
 
-    by_group = groups()
+    by_group = picker()
     names = [n for group in by_group.values() for n in group]
     return {"cmaps": names,
             "ramps": {n: ramp(n) for n in names},
