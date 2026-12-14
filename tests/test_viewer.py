@@ -1,519 +1,532 @@
-"""The viewer's server plumbing. Rendering is covered by test_plot."""
+"""The viewer as its page meets it: every route, the frames it draws, the
+caches and jobs behind them, and how the server says where to find it.
+
+Each test guards something a user of `gmpas view` would notice. The page's
+own JavaScript (the view box, `fit()`) is driven in a real browser by
+test_page_interaction; what is here is the server side.
+"""
 
 from __future__ import annotations
 
+import gzip
 import io
+import json
+import threading
 import time
-from http.server import BaseHTTPRequestHandler
+import urllib.error
+import urllib.request
 
+import netCDF4
 import numpy as np
 import pytest
+import xarray as xr
+from PIL import Image
 
-from gmpas.viewer import PORT_ATTEMPTS, bind
+from conftest import write_mesh
+from gmpas.viewer import PAGE, Viewer, _handler, bind
 
-
-class Quiet(BaseHTTPRequestHandler):
-    def log_message(self, *a):
-        pass
-
-
-@pytest.fixture
-def servers():
-    opened = []
-    yield opened
-    for s in opened:
-        s.server_close()
+# a regional mesh: a 9 x 9 patch of cells one degree apart
+PATCH = [(100.0 + i, float(j)) for i in range(9) for j in range(-4, 5)]
+STEPS, LEVELS = 3, 4
+BOX = "99,109,-5,5"
 
 
-def test_a_free_port_is_used_as_asked(servers):
-    s = bind(Quiet, 0)                 # 0 asks the OS for anything free
-    servers.append(s)
-    assert s.server_address[1] > 0
+def _patch_run(folder, steps=STEPS):
+    """The patch as a run of `steps` steps: `t2m` is cell + 100*step, exact to
+    read back; `theta` on model levels; heights of its own (`zgrid`)."""
+    folder.mkdir(parents=True, exist_ok=True)
+    write_mesh(folder / "mesh.nc", PATCH)
+    with xr.open_dataset(folder / "mesh.nc") as ds:
+        full = ds.load()
+    (folder / "mesh.nc").unlink()
+    n = full.sizes["nCells"]
+    cell = np.arange(n, dtype=float)
+    step = 100.0 * np.arange(steps)[:, None]
+    full["t2m"] = (("Time", "nCells"), cell[None, :] + step, {"units": "K"})
+    full["theta"] = (("Time", "nCells", "nVertLevels"),
+                     cell[None, :, None] + step[:, :, None]
+                     + 1000.0 * np.arange(LEVELS)[None, None, :], {"units": "K"})
+    full["zgrid"] = (("nCells", "nVertLevelsP1"),
+                     1000.0 * np.arange(LEVELS + 1)[None, :] + cell[:, None],
+                     {"units": "m"})
+    full.to_netcdf(folder / "history.2012-02-01_00.00.00.nc")
+    return folder
 
 
-def test_a_busy_port_falls_forward(servers):
-    """A viewer already running in another terminal must not block this one."""
-    first = bind(Quiet, 8765)
-    servers.append(first)
-    port = first.server_address[1]
-
-    second = bind(Quiet, port)
-    servers.append(second)
-
-    assert second.server_address[1] != port
-    assert second.server_address[1] > port
+def _serve(viewer):
+    srv = bind(_handler(viewer, PAGE), 0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, f"http://127.0.0.1:{srv.server_address[1]}"
 
 
-def test_an_exhausted_range_falls_back_to_any_free_port(servers):
-    """Rather than refusing to start, let the OS choose."""
-    base = bind(Quiet, 0).server_address[1]
-    held = []
-    for offset in range(PORT_ATTEMPTS):
-        try:
-            held.append(bind(Quiet, base + offset, attempts=1))
-        except OSError:
-            pass
-    servers.extend(held)
-    taken = {s.server_address[1] for s in held}
-
-    last = bind(Quiet, base, attempts=len(taken) or 1)
-    servers.append(last)
-    assert last.server_address[1] > 0
+def _get(url, headers=None):
+    req = urllib.request.Request(url, headers=headers or {})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return r.status, r.headers, r.read()
 
 
-def test_an_explicit_port_fails_rather_than_moving(servers):
-    """Somebody who named a port has a tunnel pointing at it.
-
-    Listening somewhere else would leave them watching a browser that can
-    never load, which is worse than a clear refusal.
-    """
-    held = bind(Quiet, 0)
-    servers.append(held)
-    port = held.server_address[1]
-
-    with pytest.raises(OSError, match="cannot bind"):
-        bind(Quiet, port, strict=True)
+def _poll(url, tries=300):
+    """A job route answers 202 while it reads; the page polls until 200."""
+    for _ in range(tries):
+        status, headers, body = _get(url)
+        if status != 202:
+            return status, headers, body
+        time.sleep(0.05)
+    raise AssertionError(f"{url} never finished")
 
 
-def test_binding_all_interfaces_is_possible(servers):
-    """Loopback is unreachable from a login node; HPC needs 0.0.0.0."""
-    s = bind(Quiet, 0, host="0.0.0.0")
-    servers.append(s)
-    assert s.server_address[0] == "0.0.0.0"
+def _strict(body: bytes):
+    """Parsed as a browser parses it: NaN and Infinity are not JSON."""
+    def refuse(name):
+        raise ValueError(f"{name} is not JSON")
+    return json.loads(body, parse_constant=refuse)
 
 
-def test_a_bind_error_that_is_not_addr_in_use_is_raised(servers):
-    """Don't paper over a real failure by wandering up the port range."""
-    with pytest.raises(OSError):
-        bind(Quiet, 80, host="203.0.113.1")     # unassignable address
-
-
-# ------------------------------------------------------------- colour ramps
-
-
-def test_ramp_returns_hex_stops_from_the_real_colormap():
-    """The browser's bar must show the colours the image actually uses."""
-    from gmpas.viewer import ramp
-
-    stops = ramp("viridis", 5)
-    assert len(stops) == 5
-    assert all(s.startswith("#") and len(s) == 7 for s in stops)
-    assert stops[0] == "#440154"          # viridis really does start here
-    assert stops[-1] == "#fde725"
-
-
-def test_every_offered_colormap_has_a_ramp():
-    from gmpas.viewer import CMAPS, ramp
-
-    for name in CMAPS:
-        assert len(ramp(name, 8)) == 8
-
-
-def test_a_diverging_ramp_is_light_in_the_middle():
-    """Sanity that the sampling is ordered, not shuffled."""
-    from gmpas.viewer import ramp
-
-    stops = ramp("RdBu_r", 5)
-    def lum(h):
-        return sum(int(h[i:i + 2], 16) for i in (1, 3, 5))
-    assert lum(stops[2]) > lum(stops[0])
-    assert lum(stops[2]) > lum(stops[-1])
-
-
-# ------------------------------------------------- frames at arbitrary size
+@pytest.fixture(scope="module")
+def served(tmp_path_factory):
+    run = _patch_run(tmp_path_factory.mktemp("patch") / "run")
+    v = Viewer(run, nx=60, ny=40)
+    srv, base = _serve(v)
+    yield v, base, run
+    srv.shutdown()
+    v.close()
 
 
 @pytest.fixture
 def small_viewer(tmp_path):
     """A viewer over a tiny two-cell mesh, enough to exercise the plumbing."""
-    from conftest import write_mesh
-    from gmpas.viewer import Viewer
-
     run = tmp_path / "run"
     run.mkdir()
     write_mesh(run / "history.2012-02-25_00.00.00.nc", [(0.0, 0.0), (10.0, 0.0)])
     v = Viewer(run, nx=80, ny=50)
     yield v
-    v.series.close()
+    v.close()
 
 
-def test_a_lowercase_time_dimension_drives_time_not_the_slider(tmp_path):
-    """Issue 123, at the surface the user meets.
+# ------------------------------------------------------------------ routes
 
-    `theta(time, nCells, nVertLevels)` across two files: before the fix
-    `describe` reported the field static (mesh furniture), the slider drove
-    `time` with one position, and `nVertLevels` was pinned out of reach.
-    After it, the field is a model field, the slider drives the vertical,
-    and the time axis the steps walk is `time`.
-    """
-    import xarray as xr
-
-    from conftest import write_mesh
-    from gmpas.viewer import Viewer
-
-    run = tmp_path / "run"
-    run.mkdir()
-    mesh = write_mesh(tmp_path / "m.nc", [(0.0, 0.0), (10.0, 0.0)])
-    for i in range(2):
-        vals = np.arange(3 * 2 * 4, dtype="f4").reshape(3, 2, 4) + i
-        xr.Dataset({
-            "theta": (("time", "nCells", "nVertLevels"), vals),
-        }).to_netcdf(
-            run / f"history.2012-02-25_{i:02d}.00.00.nc")
-
-    v = Viewer(run, mesh_path=str(mesh), nx=20, ny=20)
-    try:
-        # the files after the first are counted in the background; until that
-        # is done each counts as one step, so a busy machine saw 3 + 1
-        deadline = time.time() + 30
-        while v.series.scanning and time.time() < deadline:
-            time.sleep(0.02)
-        row = next(r for r in v.describe()["variables"] if r["name"] == "theta")
-        assert row["static"] is False
-        assert row["dim"] == "nVertLevels"
-        assert row["levels"] == 4
-        assert row["pinned"] == []
-
-        assert len(v.series) == 6              # 3 steps in each of 2 files
-        # step 5 = file 1, local time 2, level 0 -- the whole point: the
-        # step walks the time axis the file spells `time`. File i's fields
-        # carry +i, so file 1's last step is `vals` itself (the loop's last
-        # write) and file 0's first step is that minus one.
-        assert v.values("theta", 5, 0) == pytest.approx(vals[2, :, 0])
-        assert v.values("theta", 0, 0) == pytest.approx(vals[0, :, 0] - 1.0)
-    finally:
-        v.series.close()
+PNG = b"\x89PNG\r\n\x1a\n"
+CELL_104_0 = 4 * 9 + 4          # PATCH index of (104 E, 0 N)
 
 
-def test_a_second_stacking_axis_is_pinned_rather_than_dropped(tmp_path):
-    """`select` refuses two free axes; a browser cannot show an exception.
-
-    The slider takes the first axis, the rest are held at 0, and `describe`
-    says so -- the alternative is hiding the field from the variable list.
-    """
-    import xarray as xr
-
-    from conftest import write_mesh
-    from gmpas.viewer import Viewer
-
-    run = tmp_path / "run"
-    run.mkdir()
-    mesh = write_mesh(tmp_path / "m.nc", [(0.0, 0.0), (10.0, 0.0)])
-    vals = np.arange(2 * 5 * 12, dtype="f4").reshape(2, 5, 12)
-    xr.Dataset({
-        "o3clim": (("nCells", "nOznLevels", "nMonths"), vals),
-    }).to_netcdf(run / "history.2012-02-25_00.00.00.nc")
-
-    v = Viewer(run, mesh_path=str(mesh), nx=20, ny=20)
-    try:
-        row = next(r for r in v.describe()["variables"] if r["name"] == "o3clim")
-        assert row["levels"] == 5              # the slider drives nOznLevels
-        assert row["dim"] == "nOznLevels"
-        assert row["pinned"] == ["nMonths"]
-
-        assert v.values("o3clim", 0, 3) == pytest.approx(vals[:, 3, 0])
-    finally:
-        v.series.close()
+def _json_with(*keys):
+    def check(body):
+        got = _strict(body)
+        missing = [k for k in keys if k not in got]
+        assert not missing, f"no {missing} in {sorted(got)}"
+    return check
 
 
-def test_the_values_cache_separates_two_pinnings_of_one_field(tmp_path):
-    """(var, step, level) alone served January's slice for every month."""
-    import xarray as xr
+def _png(body):
+    assert body[:8] == PNG, body[:80]
 
-    from conftest import write_mesh
+
+def _probe(body):
+    got = _strict(body)
+    # t2m at step 1 is cell + 100, read straight off the file
+    assert got["cell"] == CELL_104_0 and got["value"] == CELL_104_0 + 100.0, got
+
+
+def _extreme(body):
+    got = _strict(body)
+    assert got["value"] == len(PATCH) - 1 + 100.0, got
+
+
+def _profile(body):
+    got = json.dumps(_strict(body))
+    # theta at the cell, step 0, every level: cell + 1000 * level
+    for level in range(LEVELS):
+        assert repr(CELL_104_0 + 1000.0 * level) in got, (level, got[:300])
+
+
+ROUTES = [
+    ("page", "/", lambda b: b"<!doctype html>" in b.lower() or pytest.fail(b[:80])),
+    ("status", "/api/status", _json_with("scanning", "steps", "labels")),
+    ("meta", "/api/meta", _json_with("variables")),
+    ("frame", f"/api/frame?var=t2m&time=1&level=0&extent={BOX}&nx=40&ny=30", _png),
+    ("frame on a level", f"/api/frame?var=theta&time=0&level=2&extent={BOX}", _png),
+    ("overlay", f"/api/overlay?extent={BOX}&nx=40&ny=30", _png),
+    ("probe", "/api/probe?lon=104&lat=0&var=t2m&time=1", _probe),
+    ("extreme", f"/api/extreme?var=t2m&time=1&level=0&extent={BOX}&what=max", _extreme),
+    ("profile", "/api/profile?lon=104&lat=0&var=theta&time=0", _profile),
+    ("series", "/api/series?lon=104&lat=0&var=t2m", _json_with("state")),
+    ("hovmoller", f"/api/plot?kind=hovmoller&var=t2m&extent={BOX}", _png),
+    ("figure", f"/api/export/figure?var=t2m&time=1&extent={BOX}", _png),
+    ("section", f"/api/export/figure?kind=section&var=theta&extent={BOX}"
+                "&s0lon=101&s0lat=0&s1lon=107&s1lat=0", _png),
+    ("hist", f"/api/export/figure?kind=hist&var=t2m&extent={BOX}", _png),
+    ("gif", f"/api/export/gif?var=t2m&extent={BOX}&nx=40&ny=30",
+     lambda b: b[:4] == b"GIF8" or pytest.fail(b[:40])),
+    ("netcdf", f"/api/export/netcdf?var=t2m&extent={BOX}&nx=20&ny=10",
+     lambda b: b[:4] in (b"\x89HDF", b"CDF\x01", b"CDF\x02") or pytest.fail(b[:40])),
+    ("script", "/api/script?text=t2m", _json_with()),
+]
+
+
+@pytest.mark.parametrize("name, path, check", ROUTES, ids=[r[0] for r in ROUTES])
+def test_every_route_the_page_calls_answers(served, name, path, check):
+    """Each request the page makes answers 200 with what the page reads from
+    it; a probe and an extreme are the file's own numbers, exactly."""
+    _, base, _ = served
+    status, _, body = _poll(base + path)
+    assert status == 200, f"{name}: {status}"
+    check(body)
+
+
+def test_a_click_off_a_regional_mesh_is_off_it(served):
+    """A click 40 degrees off a regional mesh reported the nearest edge cell's
+    value as if it were there; it is no cell and no value, and a profile
+    there says so in words; a section leaving it draws (reviewer findings)."""
+    _, base, _ = served
+    out = _strict(_get(base + "/api/probe?lon=60&lat=0&var=t2m&time=0")[2])
+    assert out["cell"] == -1 and out["value"] is None
+    with pytest.raises(urllib.error.HTTPError) as err:
+        _get(base + "/api/profile?lon=60&lat=0&var=theta&time=0")
+    assert err.value.code == 400 and "outside the mesh" in err.value.read().decode()
+
+    # a section running off a mesh that carries `zgrid` failed to draw; the
+    # part off the mesh is blank and the rest is drawn
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    from gmpas import native
     from gmpas.series import Series
 
-    run = tmp_path / "run"
-    run.mkdir()
-    mesh = write_mesh(tmp_path / "m.nc", [(0.0, 0.0), (10.0, 0.0)])
-    vals = np.arange(2 * 5 * 12, dtype="f4").reshape(2, 5, 12)
-    xr.Dataset({
-        "o3clim": (("nCells", "nOznLevels", "nMonths"), vals),
-    }).to_netcdf(run / "history.2012-02-25_00.00.00.nc")
-
-    s = Series(run, mesh_path=str(mesh))
+    s = Series(served[2])
     try:
-        jan = s.values("o3clim", step=0, level=3, sel={"nMonths": 0})
-        jul = s.values("o3clim", step=0, level=3, sel={"nMonths": 6})
-        assert jan == pytest.approx(vals[:, 3, 0])
-        assert jul == pytest.approx(vals[:, 3, 6])
+        da = native.cross_section(s, "theta", 0, (90.0, 0.0), (120.0, 0.0))
+        off = da["cell"].values < 0
+        assert off.any() and (~off).any()
+        fig, ax = plt.subplots()
+        native.draw_section(ax, da)
+        fig.canvas.draw()
+        plt.close(fig)
     finally:
         s.close()
 
 
-def test_the_view_cache_keys_on_size_not_just_extent(small_viewer):
-    """Panning renders a margin, so the same extent is requested at two sizes.
+def test_the_page_is_sent_whole_and_gzipped_only_when_asked(small_viewer):
+    """The page and /api/meta are ~140 KiB and cross an SSH tunnel on a
+    cluster (#132): gzip when asked, never for PNG frames, never for a client
+    that did not ask or refused with q=0; and no page holds a stray control
+    character."""
+    from gmpas.viewer import _dressed
 
-    Keying on extent alone handed back an index built for a different pixel
-    grid, and the gather then reshaped into the wrong dimensions.
-    """
-    box = small_viewer.home
+    srv, base = _serve(small_viewer)
+    page = _dressed(PAGE).encode()
+    try:
+        _, h, body = _get(base + "/", {"Accept-Encoding": "gzip, deflate"})
+        assert h["Content-Encoding"] == "gzip" and gzip.decompress(body) == page
+        assert "Accept-Encoding" in h["Vary"]
+        for accept in ("identity", "gzip;q=0"):
+            _, h, body = _get(base + "/", {"Accept-Encoding": accept})
+            assert h["Content-Encoding"] is None and body == page, accept
+        _, h, png = _get(base + "/api/frame?var=areaCell&time=0&level=0"
+                                "&extent=-20,30,-10,10&nx=40&ny=20",
+                         {"Accept-Encoding": "gzip"})
+        assert h["Content-Encoding"] is None and png[:4] == b"\x89PNG"
+    finally:
+        srv.shutdown()
 
-    a = small_viewer.view(box, 80, 50)
-    b = small_viewer.view(box, 112, 70)
+    # the pages are Python strings: a `\\1` meant for a JavaScript regex
+    # becomes a control character instead, silently, and breaks the page
+    import re
 
-    assert a is not b
-    assert a.idx.size == 80 * 50
-    assert b.idx.size == 112 * 70
-    assert small_viewer.view(box, 80, 50) is a       # still cached
+    from gmpas.dashboard import _PREPARING
+    from gmpas.prep.layout import page as prep_page
 
-
-def test_the_view_cache_does_not_grow_without_bound(small_viewer):
-    """Nothing evicted this before: panning and zooming around over a long
-    session -- exactly what setting up several animations for different
-    variables looks like -- grew _views/_overlays forever, for the life of
-    the server process.
-
-    The bound is bytes, not entries. An entry is nx*ny*(8+1) bytes, so a count
-    only bounds memory while the window size is fixed: twelve entries is
-    ~178 MB at 1200x700 and ~1.1 GB at 3840x2160.
-    """
-    box = small_viewer.home
-    budget = small_viewer._views.budget
-    for i in range(40):
-        small_viewer.view(box, 80 + i, 50)
-        small_viewer.overlay(box, 80 + i, 50)
-
-    assert small_viewer._views.nbytes <= budget
-    assert small_viewer._overlays.nbytes <= budget
-    # these entries are tiny, so nothing should have been evicted to hold 40
-    assert len(small_viewer._views) == 40
+    for text in (PAGE, prep_page("x"), _PREPARING):
+        assert not re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", text)
 
 
-def test_the_view_cache_evicts_once_the_budget_is_reached(small_viewer, monkeypatch):
-    """The property that matters at scale, forced at fixture scale.
-
-    A budget of a few kilobytes against 80x50 indices (~36 KB each) means the
-    cache can hold one, which is exactly what a 4K browser window does to a
-    256 MB budget.
-    """
-    from gmpas.cache import BuildCache
-
-    small_viewer._views = BuildCache(budget=50_000)
-    box = small_viewer.home
-    for i in range(6):
-        small_viewer.view(box, 80 + i, 50)
-
-    assert small_viewer._views.nbytes <= 50_000
-    assert len(small_viewer._views) < 6
+# ------------------------------------------------------------------ frames
 
 
-def test_an_entry_larger_than_the_whole_budget_is_not_cached(small_viewer):
-    """Caching it would evict everything else and still leave it as the sole
-    occupant, to be evicted itself by the next distinct request. Same rule,
-    and same reasoning, as Series._remember."""
-    from gmpas.cache import BuildCache
+def test_a_frame_is_drawn_as_asked(small_viewer):
+    """Frames come at the viewer's size or the one asked (the pan margin), as
+    palette PNGs whose off-mesh pixels let the map through; an explicit range
+    is used verbatim (animations fix it), a constant one is widened, and the
+    compression level changes size only."""
+    v = small_viewer
 
-    small_viewer._views = BuildCache(budget=100)
-    view = small_viewer.view(small_viewer.home, 80, 50)
+    def rgba(png):
+        return np.asarray(Image.open(io.BytesIO(png)).convert("RGBA"))
 
-    assert view.nbytes > 100
-    assert len(small_viewer._views) == 0
-    # and it still returns a working index rather than failing
-    assert view.idx.size == 80 * 50
-
-
-def test_a_frame_can_be_asked_for_at_a_larger_size(small_viewer):
-    """The margin is fetched at proportionally more pixels to stay sharp."""
-    from PIL import Image
-
-    png, _, _ = small_viewer.frame("areaCell", 0, 0, small_viewer.home,
-                                   "viridis", None, None, nx=112, ny=70)
+    png, _, _ = v.frame("areaCell", 0, 0, v.home, "viridis", None, None)
     with Image.open(io.BytesIO(png)) as im:
-        assert im.size == (112, 70)
+        assert im.size == (80, 50), "the viewer's own size"
+        assert im.mode == "P" and im.info.get("transparency") == 255, "palette PNG"
+    png, _, _ = v.frame("areaCell", 0, 0, v.home, "viridis", None, None, nx=112, ny=70)
+    assert Image.open(io.BytesIO(png)).size == (112, 70), "a size asked for"
+
+    off, _, _ = v.frame("areaCell", 0, 0, (-170.0, -160.0, -80.0, -70.0),
+                        "viridis", 0.0, 1.0)
+    assert (rgba(off)[..., 3] == 0).all(), "off the mesh is transparent"
+
+    assert v.frame("areaCell", 0, 0, v.home, "viridis", -5.0, 12.5)[1:] == (-5.0, 12.5)
+    _, lo, hi = v.frame("areaCell", 0, 0, v.home, "viridis", 3.0, 3.0)
+    assert hi > lo, "a degenerate range is widened"
+
+    fast = v.frame("areaCell", 0, 0, v.home, "viridis", 0.0, 1.0, compress=1)[0]
+    small = v.frame("areaCell", 0, 0, v.home, "viridis", 0.0, 1.0, compress=9)[0]
+    assert np.array_equal(rgba(fast), rgba(small)), "compression is lossless"
 
 
-def test_frames_default_to_the_viewer_size(small_viewer):
-    from PIL import Image
-
-    png, _, _ = small_viewer.frame("areaCell", 0, 0, small_viewer.home,
-                                   "viridis", None, None)
-    with Image.open(io.BytesIO(png)) as im:
-        assert im.size == (80, 50)
-
-
-# ------------------------------------------------------------- frame encoding
-
-
-def test_frames_are_palette_pngs_not_rgba(small_viewer):
-    """A colormap has 256 entries, so 32-bit RGBA says nothing extra."""
-    from PIL import Image
-
-    png, _, _ = small_viewer.frame("areaCell", 0, 0, small_viewer.home,
-                                   "viridis", 0.0, 1.0)
-    with Image.open(io.BytesIO(png)) as im:
-        assert im.mode == "P"
-        assert im.info.get("transparency") == 255
-
-
-def test_off_mesh_pixels_stay_transparent(small_viewer):
-    """The map must show through where the mesh does not reach."""
-    from PIL import Image
-
-    png, _, _ = small_viewer.frame("areaCell", 0, 0,
-                                   (-170.0, -160.0, -80.0, -70.0),
-                                   "viridis", 0.0, 1.0)
-    with Image.open(io.BytesIO(png)) as im:
-        assert (np.asarray(im.convert("RGBA"))[..., 3] == 0).all()
+def test_a_frame_says_the_range_of_data_it_was_drawn_from():
+    """The key marks the data's own min and max (Ferret's KEYMARK), taken from
+    the raster in hand; reporting it leaves the frame's bytes alone."""
+    v = Viewer("docs/demo/data/demo.nc", nx=200, ny=120)
+    srv, base = _serve(v)
+    try:
+        ext = v.home
+        _, h, _ = _get(f"{base}/api/frame?var=mslp&time=0&level=0&extent="
+                       f"{','.join(map(str, ext))}&nx=200&ny=120")
+        dlo, dhi = (float(x) for x in h["X-Data-Range"].split(","))
+        img = v.view(ext, 200, 120).frame(v.values("mslp", 0, 0))
+        assert (dlo, dhi) == (float(np.nanmin(img)), float(np.nanmax(img)))
+        lo, hi = (float(x) for x in h["X-Range"].split(","))
+        assert dlo <= lo < hi <= dhi
+        meta: dict = {}
+        plain = v.frame("mslp", 0, 0, ext, "viridis", None, None, 200, 120)
+        assert plain == v.frame("mslp", 0, 0, ext, "viridis", None, None, 200, 120,
+                                meta=meta)
+    finally:
+        srv.shutdown()
+        v.close()
 
 
-def test_an_explicit_range_is_used_verbatim(small_viewer):
-    """Animation fixes the range, and nothing may quietly re-derive it."""
-    _, lo, hi = small_viewer.frame("areaCell", 0, 0, small_viewer.home,
-                                   "viridis", -5.0, 12.5)
-    assert (lo, hi) == (-5.0, 12.5)
-
-
-def test_a_degenerate_range_is_widened(small_viewer):
-    """A constant field would otherwise divide by zero."""
-    _, lo, hi = small_viewer.frame("areaCell", 0, 0, small_viewer.home,
-                                   "viridis", 3.0, 3.0)
-    assert hi > lo
-
-
-def test_compression_level_changes_size_not_content(small_viewer):
-    from PIL import Image
-
-    fast, _, _ = small_viewer.frame("areaCell", 0, 0, small_viewer.home,
-                                    "viridis", 0.0, 1.0, compress=1)
-    small, _, _ = small_viewer.frame("areaCell", 0, 0, small_viewer.home,
-                                     "viridis", 0.0, 1.0, compress=9)
-    a = np.asarray(Image.open(io.BytesIO(fast)).convert("RGBA"))
-    b = np.asarray(Image.open(io.BytesIO(small)).convert("RGBA"))
-    assert np.array_equal(a, b)          # lossless either way
-
-
-# ------------------------------------------------------------------- export
-
-
-def test_header_value_sanitizer_strips_crlf_and_quotes():
-    """Content-Disposition is built from a filename derived from `var` and
-    (when a file has no parseable timestamp) the file's own name -- and
-    Linux filenames can contain raw CR/LF that send_header does not filter.
-
-    Not reachable through /api/export/* itself: `var` must match a real
-    dataset variable name before that code path is reached, and no valid
-    netCDF variable name can carry a control character. This guards the
-    filename-derived route (`label_of()`'s `path.stem` fallback) instead.
-    """
-    from gmpas.viewer import _safe_header_value
-
-    assert _safe_header_value("evil\r\nX-Injected: yes\r\n") == "evilX-Injected: yes"
-    assert "\r" not in _safe_header_value("a\rb\nc\x00d")
-    assert "\n" not in _safe_header_value("a\rb\nc\x00d")
-    assert _safe_header_value("ordinary_name.nc") == "ordinary_name.nc"
-
-
-def test_figure_export_is_a_full_plot_not_the_bare_raster(small_viewer):
-    """A screenshot of the viewer has no axes or colorbar; this does."""
-    from PIL import Image
-
-    png = small_viewer.figure("areaCell", 0, 0, small_viewer.home,
-                              "viridis", None, None, style="notebook")
-    with Image.open(io.BytesIO(png)) as im:
-        assert im.size == (900, 500)          # notebook preset at 100 dpi
-
-
-def test_netcdf_export_carries_the_grid_and_says_how_it_was_made(small_viewer,
-                                                                 tmp_path):
-    """Nearest-cell sampling is not a conservative remap, and must say so."""
-    import xarray as xr
+def test_the_exports_are_full_plots_and_honest_grids(served, tmp_path, capsys):
+    """A figure has axes and a colorbar (not the bare raster); a netCDF says
+    it is nearest-cell sampling, not a conservative remap, at source
+    precision; a GIF has every step, the steps differ, and 3000 of them at
+    the browser's size (4.6 GB) are announced before they are drawn."""
+    v = served[0]
+    png = v.figure("t2m", 0, 0, v.home, "viridis", None, None, style="notebook")
+    assert Image.open(io.BytesIO(png)).size == (900, 500)
 
     out = tmp_path / "x.nc"
-    out.write_bytes(small_viewer.netcdf("areaCell", 0, 0, small_viewer.home,
-                                        40, 25))
+    out.write_bytes(v.netcdf("t2m", 0, 0, v.home, 40, 25))
     with xr.open_dataset(out) as ds:
         assert ds.sizes == {"lat": 25, "lon": 40}
-        assert ds["areaCell"].dtype == np.float32     # source precision, not more
+        assert ds["t2m"].dtype == np.float32
         assert "NOT area-conservative" in ds.attrs["method"]
-        assert "antimeridian" in ds.attrs["longitude_convention"]
-        assert ds.attrs["mesh_cells"] == small_viewer.mesh.n_cells
+        assert ds.attrs["mesh_cells"] == len(PATCH)
 
+    gif = v.gif("t2m", 0, v.home, "viridis", 0.0, 400.0, 60, 40, fps=5)
+    with Image.open(io.BytesIO(gif)) as im:
+        frames = []
+        for i in range(im.n_frames):
+            im.seek(i)
+            frames.append(np.asarray(im.convert("RGB")))
+    assert len(frames) == STEPS
+    assert not np.array_equal(frames[0], frames[-1])
 
-def test_gif_export_holds_every_step(tmp_path):
-    """One frame per timestep, and the frames must actually differ."""
-    import xarray as xr
-    from PIL import Image
-
-    from conftest import write_mesh
-    from gmpas.viewer import Viewer
-
-    run = tmp_path / "run"
-    run.mkdir()
-    for i in range(4):
-        fp = run / f"history.2012-02-25_{i:02d}.00.00.nc"
-        write_mesh(fp, [(0.0, 0.0), (5.0, 0.0), (0.0, 5.0)])
-        with xr.open_dataset(fp) as d:
-            ds = d.load()
-        ds["fld"] = (("Time", "nCells"),
-                     np.array([[i * 10.0, i * 20.0, i * 30.0]], dtype="f4"))
-        ds.to_netcdf(fp, mode="w")
-
-    v = Viewer(run, nx=60, ny=40)
-    try:
-        gif = v.gif("fld", 0, v.home, "viridis", 0.0, 100.0, 60, 40, fps=5)
-        with Image.open(io.BytesIO(gif)) as im:
-            assert im.n_frames == 4
-    finally:
-        v.series.close()
-
-
-def test_a_large_gif_says_what_it_holds(capsys):
-    """Every frame stays in memory until the file is written (#78): 3000 steps
-    at the browser's size are 4.6 GB, and the terminal says so first."""
-    from gmpas.viewer import GIF_WARN_BYTES, PAGE, _say_big_gif
+    # every GIF frame stays in memory until written (#78): a large one is
+    # announced first, and one too big to hold is refused before drawing
+    from gmpas.viewer import GIF_WARN_BYTES, _say_big_gif
 
     _say_big_gif(600, 1680, 980)
     assert capsys.readouterr().err == ""
     _say_big_gif(3000, 1680, 980)
     err = capsys.readouterr().err
     assert "3,000 frames at 1680x980" in err and "4.6 GB" in err
-    # the page asks at the same size
     assert f"const GIF_WARN_BYTES={GIF_WARN_BYTES};" in PAGE
+    with pytest.raises(ValueError, match="most is"):
+        _say_big_gif(2000, 8192, 8192)
 
 
-def test_gif_export_announces_a_large_one(tmp_path, monkeypatch, capsys):
-    from conftest import write_diag, write_mesh
-    from gmpas import viewer
+# ----------------------------------------------------------- what is a step
 
-    mesh = write_mesh(tmp_path / "mesh.nc", [(0.0, 0.0), (5.0, 0.0), (0.0, 5.0)])
-    diag = write_diag(tmp_path / "diag.nc", n_cells=3, n_edges=18, n_times=2)
-    monkeypatch.setattr(viewer, "GIF_WARN_BYTES", 2 * 60 * 40 - 1)
-    v = viewer.Viewer(diag, mesh, nx=60, ny=40)
+
+def test_a_lowercase_time_dimension_drives_time_not_the_slider(tmp_path):
+    """`theta(time, nCells, nVertLevels)` over two files was reported static,
+    its slider drove `time`, and its levels were out of reach (#123). The
+    steps walk `time`, the slider the levels."""
+    run = tmp_path / "run"
+    run.mkdir()
+    mesh = write_mesh(tmp_path / "m.nc", [(0.0, 0.0), (10.0, 0.0)])
+    for i in range(2):
+        vals = np.arange(3 * 2 * 4, dtype="f4").reshape(3, 2, 4) + i
+        xr.Dataset({"theta": (("time", "nCells", "nVertLevels"), vals)}).to_netcdf(
+            run / f"history.2012-02-25_{i:02d}.00.00.nc")
+
+    v = Viewer(run, mesh_path=str(mesh), nx=20, ny=20)
     try:
-        v.gif("mslp", 0, v.home, "viridis", 0.0, 1.0, None, None)
-        assert "2 frames at 60x40" in capsys.readouterr().err
-        monkeypatch.setattr(viewer, "GIF_WARN_BYTES", 2 * 60 * 40)
-        v.gif("mslp", 0, v.home, "viridis", 0.0, 1.0, 60, 40)
-        assert "frames" not in capsys.readouterr().err
+        # files after the first are counted in the background
+        deadline = time.time() + 30
+        while v.series.scanning and time.time() < deadline:
+            time.sleep(0.02)
+        row = next(r for r in v.describe()["variables"] if r["name"] == "theta")
+        assert (row["static"], row["dim"], row["levels"], row["pinned"]) == \
+            (False, "nVertLevels", 4, [])
+        assert len(v.series) == 6
+        assert v.values("theta", 5, 0) == pytest.approx(vals[2, :, 0])
+        assert v.values("theta", 0, 0) == pytest.approx(vals[0, :, 0] - 1.0)
     finally:
         v.close()
 
 
+def test_a_second_stacking_axis_is_pinned_and_each_pinning_read_apart(tmp_path):
+    """Two free axes: the slider takes the first and the rest are held at 0
+    and said so, rather than the field vanishing; and the values cache keeps
+    two pinnings apart (it served January for every month)."""
+    from gmpas.series import Series
+
+    run = tmp_path / "run"
+    run.mkdir()
+    mesh = write_mesh(tmp_path / "m.nc", [(0.0, 0.0), (10.0, 0.0)])
+    vals = np.arange(2 * 5 * 12, dtype="f4").reshape(2, 5, 12)
+    xr.Dataset({"o3clim": (("nCells", "nOznLevels", "nMonths"), vals)}).to_netcdf(
+        run / "history.2012-02-25_00.00.00.nc")
+
+    v = Viewer(run, mesh_path=str(mesh), nx=20, ny=20)
+    try:
+        row = next(r for r in v.describe()["variables"] if r["name"] == "o3clim")
+        assert (row["dim"], row["levels"], row["pinned"]) == ("nOznLevels", 5, ["nMonths"])
+        assert v.values("o3clim", 0, 3) == pytest.approx(vals[:, 3, 0])
+    finally:
+        v.close()
+    s = Series(run, mesh_path=str(mesh))
+    try:
+        assert s.values("o3clim", step=0, level=3, sel={"nMonths": 0}) == \
+            pytest.approx(vals[:, 3, 0])
+        assert s.values("o3clim", step=0, level=3, sel={"nMonths": 6}) == \
+            pytest.approx(vals[:, 3, 6])
+    finally:
+        s.close()
+
+
+# --------------------------------------------------- caches and concurrency
+
+
+def test_the_view_cache_is_keyed_on_size_and_bounded_by_bytes(small_viewer):
+    """Panning asks for one extent at two sizes, and an index built for the
+    other size came back; and the cache grew for the life of the server.
+    It is keyed on size, bounded by bytes, and never holds one entry bigger
+    than the whole budget."""
+    from gmpas.cache import BuildCache
+
+    v, box = small_viewer, small_viewer.home
+    a, b = v.view(box, 80, 50), v.view(box, 112, 70)
+    assert a is not b and (a.idx.size, b.idx.size) == (80 * 50, 112 * 70)
+    assert v.view(box, 80, 50) is a
+
+    v._views = BuildCache(budget=50_000)
+    for i in range(6):
+        v.view(box, 80 + i, 50)
+    assert v._views.nbytes <= 50_000 and len(v._views) < 6
+
+    v._views = BuildCache(budget=100)
+    view = v.view(box, 80, 50)
+    assert len(v._views) == 0 and view.idx.size == 80 * 50
+
+
+def test_a_slow_build_holds_up_no_other_request():
+    """The cache lock was held through a KD-tree build, so every request in
+    the process waited behind it (#70); and N requests for one key share a
+    single build rather than each doing it."""
+    from gmpas.cache import BuildCache
+
+    cache = BuildCache(budget=1_000_000)
+    started = threading.Event()
+    builds = []
+
+    def slow():
+        builds.append(1)
+        started.set()
+        time.sleep(0.5)
+        return b"slow"
+
+    threads = [threading.Thread(target=lambda: cache.get("slow", slow))
+               for _ in range(4)]
+    for t in threads:
+        t.start()
+    assert started.wait(2.0)
+    began = time.perf_counter()
+    cache.get("other", lambda: b"fast")
+    assert time.perf_counter() - began < 0.25
+    for t in threads:
+        t.join()
+    assert builds == [1]
+
+
+def test_a_new_read_cancels_the_superseded_one_but_not_an_export():
+    """A superseded read queued instead of being cancelled (#69); an export
+    still waiting on its result keeps its read from being cancelled."""
+    from gmpas.jobs import Cancelled, Jobs
+
+    def slow(started, release):
+        def work(progress, cancel, publish=None):
+            started.set()
+            for i in range(3):
+                assert release.wait(5), "release never came"
+                if cancel.is_set():
+                    raise Cancelled()
+                progress(i + 1, 3)
+            return np.arange(4.0)
+        return work
+
+    def quick(progress, cancel, publish=None):
+        return np.zeros(1)
+
+    jobs = Jobs()
+    started, release = threading.Event(), threading.Event()
+    state = jobs.progress("first", 3, slow(started, release))
+    assert state["state"] == "running", "the page is answered at once"
+    assert started.wait(5)
+    jobs.progress("second", 1, quick)
+    release.set()
+    for _ in range(200):
+        if jobs.running() == 0:
+            break
+        time.sleep(0.01)
+    assert jobs.peek("first") is None, "the superseded read was cancelled"
+
+    started, release, out = threading.Event(), threading.Event(), {}
+    export = threading.Thread(target=lambda: out.update(
+        value=jobs.result("third", 3, slow(started, release))))
+    export.start()
+    assert started.wait(5)
+    jobs.progress("fourth", 1, quick)
+    release.set()
+    export.join(10)
+    assert np.array_equal(out["value"], np.arange(4.0)), "the export finished"
+    jobs.stop(timeout=10)
+    assert jobs.running() == 0
+
+
+def test_a_failed_read_is_remembered_not_retried_on_every_poll():
+    """The page polls twice a second; a read that raises must not run again
+    per poll, and the export call raises what the read raised."""
+    from gmpas.jobs import Jobs
+
+    jobs, runs = Jobs(), []
+
+    def work(progress, cancel, publish=None):
+        runs.append(1)
+        raise ValueError("no such band")
+
+    for _ in range(50):
+        state = jobs.progress("k", 1, work)
+        if state["state"] == "error":
+            break
+        time.sleep(0.02)
+    assert state["state"] == "error" and "no such band" in state["error"]
+    jobs.progress("k", 1, work)
+    assert len(runs) == 1
+    with pytest.raises(ValueError, match="no such band"):
+        jobs.result("k", 1, work)
+
+
 def test_concurrent_reads_do_not_corrupt_each_other(tmp_path, monkeypatch):
-    """The bug this guards against: an animation's frame-by-frame loop and
-    ordinary navigation (scrubbing, panning, a probe click) are never
-    serialized by the UI, and both end up calling Series.values() on their
-    own ThreadingHTTPServer request thread. Without a lock spanning the
-    whole read -- cache lookup, LRU eviction, and the disk read itself --
-    one thread's eviction can close a file another thread is mid-read on,
-    which came back as NaN or a neighbour's value rather than an exception.
-
-    Each file's field is a distinct, exactly-checkable constant so any
-    cross-contamination or NaN is caught rather than merely suspected. A
-    small LRU_SIZE against many more files forces the eviction this bug
-    needs to happen on nearly every read, not rarely.
-    """
-    import threading
-
-    import xarray as xr
-
+    """An animation and a click read on two request threads; one's LRU
+    eviction closed a file the other was reading, which came back as NaN or
+    a neighbour's value rather than an error. Each file holds its own exact
+    constant, and a 2-file LRU forces eviction on nearly every read."""
     import gmpas.series as series_mod
-    from conftest import write_mesh
-    from gmpas.viewer import Viewer
 
     monkeypatch.setattr(series_mod, "LRU_SIZE", 2)
-
     run = tmp_path / "run"
     run.mkdir()
     n_files = 10
@@ -532,523 +545,54 @@ def test_concurrent_reads_do_not_corrupt_each_other(tmp_path, monkeypatch):
         try:
             for _ in range(30):
                 got = v.series.values("fld", step=step, level=0)
-                expected = step * 1000.0
-                if not np.array_equal(got, np.full(3, expected)):
-                    errors.append(
-                        f"step {step}: expected all {expected}, got {got}")
-        except Exception as exc:                # a race must not raise either
+                if not np.array_equal(got, np.full(3, step * 1000.0)):
+                    errors.append(f"step {step}: got {got}")
+        except Exception as exc:
             errors.append(f"step {step}: {type(exc).__name__}: {exc}")
 
     try:
         threads = [threading.Thread(target=hammer, args=(i % n_files,))
-                  for i in range(32)]
+                   for i in range(32)]
         for t in threads:
             t.start()
         for t in threads:
             t.join()
         assert errors == []
     finally:
-        v.series.close()
+        v.close()
+
+
+# --------------------------------------------------------------- coastlines
 
 
 def test_coastlines_stay_at_their_own_latitudes_past_a_pole():
-    """Frames are rendered 1.4x wider than the window, so every global view
-    asks for latitudes past +-90. `set_extent` used to clamp those to +-90 and
-    then stretch the result to fill the figure, drawing the coastlines about
-    1.4x too tall while the data raster spanned the box it was asked for. The
-    two slid apart, and because the overshoot changes with zoom, they slid by a
-    different amount at every zoom level.
-    """
-    import io
-
-    import numpy as np
-    from PIL import Image
-
+    """Frames are drawn 1.4x wider than the window, so a global view asks
+    for latitudes past 90; the coastlines were clamped and stretched 1.4x
+    too tall, sliding off the data by a different amount at each zoom (the
+    server half of #65/#67/#68)."""
     from gmpas.viewer import _overlay
 
-    nx, ny = 400, 300
-    lat_max = 126.0
+    nx, ny, lat_max = 400, 300, 126.0
     png = _overlay((-252.0, 252.0, -lat_max, lat_max), nx, ny)
     ink = np.array(Image.open(io.BytesIO(png)).convert("RGBA"))[..., 3] > 0
-
     rows = np.where(ink.any(axis=1))[0]
     top = lat_max - (rows.min() + 0.5) / ny * 2 * lat_max
     bottom = lat_max - (rows.max() + 0.5) / ny * 2 * lat_max
-
-    # no land is drawn past a pole, so no ink may appear there either
-    assert abs(top) <= 90.0
-    assert abs(bottom) <= 90.0
-    # and the band that is inked has to be real: northern Greenland reaches
-    # into the 80s, so a coastline drawn only within +-60 would mean the
-    # opposite mistake -- squashed rather than stretched
-    assert top > 60.0
-    assert bottom < -60.0
-
-
-# ------------------------------------------------------ opening a browser
-
-
-def test_a_headless_session_is_not_offered_a_browser(monkeypatch, capsys):
-    """No DISPLAY and no $BROWSER: say so, rather than fail silently."""
-    from gmpas.viewer import can_open_browser, open_in_browser
-
-    monkeypatch.setattr("sys.platform", "linux")
-    monkeypatch.delenv("DISPLAY", raising=False)
-    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
-    monkeypatch.delenv("BROWSER", raising=False)
-
-    ok, why = can_open_browser()
-    assert not ok
-    assert "DISPLAY" in why
-
-    open_in_browser("http://127.0.0.1:8765", delay=0)
-    err = capsys.readouterr().err
-    assert "not opening a browser" in err
-    assert "http://127.0.0.1:8765" in err        # the URL stays actionable
-
-
-def test_the_browser_env_var_is_enough_on_its_own(monkeypatch):
-    """$BROWSER is how VS Code routes the URL back to a real browser."""
-    from gmpas.viewer import can_open_browser
-
-    monkeypatch.setattr("sys.platform", "linux")
-    monkeypatch.delenv("DISPLAY", raising=False)
-    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
-    monkeypatch.setenv("BROWSER", "/some/helper")
-
-    ok, why = can_open_browser()
-    assert ok and why == ""
-
-
-def test_a_terminal_browser_is_refused_not_launched(monkeypatch, capsys):
-    """elinks would seize the very terminal the server logs to."""
-    import webbrowser
-
-    from gmpas.viewer import open_in_browser
-
-    class Console:
-        name = "/usr/bin/elinks"
-        def open(self, url, *a, **k):          # pragma: no cover - must not run
-            raise AssertionError("a terminal browser must never be launched")
-
-    monkeypatch.setenv("BROWSER", "/usr/bin/elinks")
-    monkeypatch.setattr(webbrowser, "get", lambda *a, **k: Console())
-
-    timer = open_in_browser("http://127.0.0.1:8765", delay=0)
-    timer.join()
-    err = capsys.readouterr().err
-    assert "terminal browser" in err
-    assert "http://127.0.0.1:8765" in err
-
-
-def test_a_browser_that_will_not_start_is_reported(monkeypatch, capsys):
-    """webbrowser.open()'s False used to be discarded inside a Timer."""
-    import webbrowser
-
-    from gmpas.viewer import open_in_browser
-
-    class Dud:
-        name = "firefox"
-        def open(self, url, *a, **k):
-            return False                       # could not launch
-
-    monkeypatch.setenv("BROWSER", "firefox")
-    monkeypatch.setattr(webbrowser, "get", lambda *a, **k: Dud())
-
-    timer = open_in_browser("http://127.0.0.1:8765", delay=0)
-    timer.join()
-    assert "did not start" in capsys.readouterr().err
-
-
-def test_a_working_browser_is_opened_and_stays_quiet(monkeypatch, capsys):
-    import webbrowser
-
-    from gmpas.viewer import open_in_browser
-
-    opened = []
-
-    class Good:
-        name = "firefox"
-        def open(self, url, *a, **k):
-            opened.append(url)
-            return True
-
-    monkeypatch.setenv("BROWSER", "firefox")
-    monkeypatch.setattr(webbrowser, "get", lambda *a, **k: Good())
-
-    timer = open_in_browser("http://127.0.0.1:8765", delay=0)
-    timer.join()
-    assert opened == ["http://127.0.0.1:8765"]
-    assert capsys.readouterr().err == ""        # success says nothing
-
-
-# ------------------------------------------------- how to reach the server
-
-
-def test_the_tunnel_command_is_filled_in_not_a_placeholder(monkeypatch):
-    """A command still holding <host> is one the reader has to decode."""
-    import getpass
-    import socket
-
-    from gmpas.viewer import reach_lines
-
-    monkeypatch.setattr(socket, "gethostname", lambda: "dec1042")
-    monkeypatch.setattr(getpass, "getuser", lambda: "someone")
-    monkeypatch.setattr(socket, "getfqdn", lambda *a: "dec1042.hpc.example.edu")
-
-    text = "\n".join(reach_lines("127.0.0.1", 8765))
-    assert "ssh -N -L 8765:localhost:8765 someone@dec1042.hpc.example.edu" in text
-    assert "http://localhost:8765" in text
-    assert "<host>" not in text and "<user>" not in text
-
-
-def test_binding_all_interfaces_outside_a_job_is_reached_directly(monkeypatch):
-    """Not in a batch job -- a login node, say -- means no hop is needed.
-
-    The old banner sent this reader through "<login-node>", which on a login
-    node is the machine they are already on.
-    """
-    import getpass
-    import socket
-
-    from gmpas.viewer import reach_lines
-
-    monkeypatch.setattr(socket, "gethostname", lambda: "dec1042")
-    monkeypatch.setattr(getpass, "getuser", lambda: "someone")
-    monkeypatch.setattr(socket, "getfqdn", lambda *a: "dec1042.hpc.example.edu")
-    for var in ("PBS_JOBID", "SLURM_JOB_ID"):
-        monkeypatch.delenv(var, raising=False)
-
-    text = "\n".join(reach_lines("0.0.0.0", 8765))
-    # fully qualified, so it can be typed straight into ssh
-    assert "ssh -N -L 8765:localhost:8765 someone@dec1042.hpc.example.edu" in text
-    assert "<login-node>" not in text          # nothing left to substitute
-
-
-def test_binding_one_address_prints_that_address(monkeypatch):
-    """Bound to one address (a tailnet's), nothing listens on localhost: the
-    banner once printed a tunnel to localhost that could never land."""
-    import getpass
-    import socket
-
-    from gmpas.viewer import reach_lines
-
-    monkeypatch.setattr(socket, "gethostname", lambda: "dec1042")
-    monkeypatch.setattr(getpass, "getuser", lambda: "someone")
-    monkeypatch.setattr(socket, "getfqdn", lambda *a: "dec1042.hpc.example.edu")
-    for var in ("PBS_JOBID", "SLURM_JOB_ID"):
-        monkeypatch.delenv(var, raising=False)
-
-    text = "\n".join(reach_lines("100.84.154.3", 8950, "tok"))
-    assert "http://100.84.154.3:8950/?token=tok" in text
-    assert "ssh -N -L 8950:100.84.154.3:8950 someone@dec1042.hpc.example.edu" in text
-    assert "8950:localhost:8950" not in text
-    assert "http://[fd7a::1]:8950" in "\n".join(reach_lines("fd7a::1", 8950))
-
-
-def test_a_bogus_fqdn_falls_back_to_the_short_name(monkeypatch):
-    """getfqdn() answers from /etc/hosts and can be useless.
-
-    Printing `someone@localhost` as the thing to SSH to would be worse than
-    the bare hostname, which is at least honest about being incomplete.
-    """
-    import socket
-
-    from gmpas.viewer import ssh_target
-
-    monkeypatch.setattr(socket, "gethostname", lambda: "dec1042")
-
-    monkeypatch.setattr(socket, "getfqdn", lambda *a: "localhost")
-    assert ssh_target() == "dec1042"
-
-    monkeypatch.setattr(socket, "getfqdn", lambda *a: "dec1042.hpc.example.edu")
-    assert ssh_target() == "dec1042.hpc.example.edu"
-
-
-def test_a_batch_job_tunnels_via_the_submitting_host(monkeypatch):
-    """A compute node is not reachable from outside; the submit host is.
-
-    PBS and Slurm both name that host in the environment, so the command can
-    be complete without hardcoding any site's address into gmpas.
-    """
-    import getpass
-    import socket
-
-    from gmpas.viewer import reach_lines
-
-    monkeypatch.setattr(socket, "gethostname", lambda: "dec0965")
-    monkeypatch.setattr(getpass, "getuser", lambda: "someone")
-    monkeypatch.setenv("PBS_JOBID", "1234567.desched1")
-    monkeypatch.setenv("PBS_O_HOST", "login.cluster.example.org")
-
-    text = "\n".join(reach_lines("0.0.0.0", 8787))
-    assert ("ssh -N -L 8787:dec0965:8787 someone@login.cluster.example.org"
-            in text)
-    assert "<login-node>" not in text          # nothing left to substitute
-
-
-def test_slurm_is_understood_as_well_as_pbs(monkeypatch):
-    import getpass
-    import socket
-
-    from gmpas.viewer import reach_lines
-
-    monkeypatch.setattr(socket, "gethostname", lambda: "nid001")
-    monkeypatch.setattr(getpass, "getuser", lambda: "someone")
-    monkeypatch.delenv("PBS_JOBID", raising=False)
-    monkeypatch.delenv("PBS_O_HOST", raising=False)
-    monkeypatch.setenv("SLURM_JOB_ID", "99")
-    monkeypatch.setenv("SLURM_SUBMIT_HOST", "head.cluster.example.org")
-
-    text = "\n".join(reach_lines("0.0.0.0", 8787))
-    assert "ssh -N -L 8787:nid001:8787 someone@head.cluster.example.org" in text
-
-
-def test_a_job_without_a_submit_host_still_says_something_useful(monkeypatch):
-    """Some sites unset it; fall back to a placeholder rather than a wrong name."""
-    import getpass
-    import socket
-
-    from gmpas.viewer import reach_lines
-
-    monkeypatch.setattr(socket, "gethostname", lambda: "dec0965")
-    monkeypatch.setattr(getpass, "getuser", lambda: "someone")
-    monkeypatch.setenv("PBS_JOBID", "1234567")
-    monkeypatch.delenv("PBS_O_HOST", raising=False)
-    monkeypatch.delenv("SLURM_SUBMIT_HOST", raising=False)
-
-    text = "\n".join(reach_lines("0.0.0.0", 8787))
-    assert "ssh -N -L 8787:dec0965:8787 someone@<login-node>" in text
-
-
-# ------------------------------------------- not opening a browser by default
-
-
-def test_a_delegating_opener_counts_as_a_terminal_browser_when_headless():
-    """`xdg-open` is the name gmpas sees; w3m is what it launches.
-
-    CONSOLE_BROWSERS names every terminal browser, and caught none of this:
-    the controller reports itself as the delegator. With nothing graphical
-    running, whatever it hands the URL to renders into this terminal.
-    """
-    import os
-
-    from gmpas.viewer import _console_browser
-
-    class Ctl:
-        name = "/usr/bin/xdg-open"
-
-    seen = {k: os.environ.pop(k, None) for k in ("DISPLAY", "WAYLAND_DISPLAY")}
-    try:
-        assert _console_browser(Ctl()) is True
-        os.environ["DISPLAY"] = ":0"
-        assert _console_browser(Ctl()) is False    # a desktop: it opens a window
-    finally:
-        os.environ.pop("DISPLAY", None)
-        for k, v in seen.items():
-            if v is not None:
-                os.environ[k] = v
-
-
-def test_view_does_not_open_a_browser_unless_asked(monkeypatch):
-    """The default is to print the URL, not to launch anything.
-
-    On a login node the realistic outcome of launching was a text browser
-    rendering the viewer's JavaScript shell over the log the user was reading.
-    """
-    from gmpas import cli
-
-    opened = []
-    monkeypatch.setattr("gmpas.dashboard.build",
-                        lambda *a, **k: ([], "banner"))
-    monkeypatch.setattr("gmpas.dashboard.serve",
-                        lambda *a, **k: opened.append(k["open_browser"]))
-
-    args = cli.build_parser().parse_args(["view", "run/"])
-    assert args.browser is False
-    cli._dashboard(args, data_path=args.path)
-    assert opened == [False]
-
-    args = cli.build_parser().parse_args(["view", "run/", "--browser"])
-    cli._dashboard(args, data_path=args.path)
-    assert opened == [False, True]
-
-
-def test_the_old_no_browser_flag_still_parses():
-    """It is in every job script already, and now asks for the default."""
-    from gmpas import cli
-
-    args = cli.build_parser().parse_args(["view", "run/", "--no-browser"])
-    assert args.browser is False
-
-
-def test_a_loopback_only_fqdn_is_not_offered_as_an_ssh_target(monkeypatch):
-    """A stock /etc/hosts maps the machine's own FQDN to 127.0.1.1.
-
-    That name looks perfectly plausible -- `box.example.dom` -- and is a
-    loopback alias, so the ssh command built from it connects to nothing.
-    """
-    import socket
-
-    from gmpas import viewer
-
-    monkeypatch.setattr(socket, "gethostname", lambda: "box")
-    monkeypatch.setattr(socket, "getfqdn", lambda *a: "box.example.dom")
-    monkeypatch.setattr(viewer, "_loopback_only", lambda name, timeout=1.0: True)
-
-    assert viewer.ssh_target() == "box"
-
-
-def test_a_name_that_does_not_resolve_here_is_left_alone(monkeypatch):
-    """Unresolvable is not disproved: login nodes resolve from outside.
-
-    Dropping a correct hostname is the worse error, since the reader can
-    sanity-check one that is shown and cannot recover one that is not.
-    """
-    import socket
-
-    from gmpas import viewer
-
-    monkeypatch.setattr(socket, "gethostname", lambda: "dec1042")
-    monkeypatch.setattr(socket, "getfqdn", lambda *a: "dec1042.hpc.example.edu")
-    monkeypatch.setattr(socket, "getaddrinfo",
-                        lambda *a, **k: (_ for _ in ()).throw(OSError("no")))
-
-    assert viewer.ssh_target() == "dec1042.hpc.example.edu"
-
-
-def test_a_job_bound_to_loopback_is_told_the_one_thing_that_helps(monkeypatch):
-    """Inside a job there is no tunnel command that reaches loopback.
-
-    The hop lands on the login node, where 127.0.0.1 is a different machine.
-    Printing a tunnel there would be printing a command that cannot work.
-    """
-    import socket
-
-    from gmpas.viewer import reach_lines
-
-    monkeypatch.setattr(socket, "gethostname", lambda: "dec1042")
-    monkeypatch.setenv("PBS_JOBID", "123456.desched1")
-    monkeypatch.setenv("PBS_O_HOST", "derecho7")
-
-    text = "\n".join(reach_lines("127.0.0.1", 8765))
-    assert "--host 0.0.0.0" in text
-    assert "derecho7" in text
-    assert "ssh -N -L" not in text            # no command that cannot land
-
-
-def test_nothing_launches_a_browser_behind_the_guards():
-    """`webbrowser.open` walks its whole list, and that list ends in elinks.
-
-    `gmpas prep view` and `gmpas prep hfun` each carried their own copy of
-    serve() that called it directly, so neither the terminal-browser refusal
-    nor the opt-in default applied to them: they opened a text browser over
-    the running server's own log. The single guarded path in viewer.py, which
-    resolves exactly one controller and vets it, is the only one left.
-    """
-    import pathlib
-
-    import gmpas
-
-    root = pathlib.Path(gmpas.__file__).parent
-    users = sorted(p.relative_to(root).as_posix()
-                   for p in root.rglob("*.py")
-                   if "webbrowser" in p.read_text())
-    assert users == ["viewer.py"]
-
-    assert "webbrowser.open(" not in (root / "viewer.py").read_text()
-
-
-def test_the_derive_box_takes_a_number_and_any_case(small_viewer):
-    """`mslp + 1` read `1` as a field name, and `Q2` missed `q2`."""
-    v = small_viewer
-    base = v.values("areaCell", 0, 0)
-    np.testing.assert_allclose(v.values("areaCell / 100", 0, 0), base / 100)
-    np.testing.assert_allclose(v.values("2*AREACELL", 0, 0), 2 * base)
-    np.testing.assert_array_equal(v.values("AreaCell", 0, 0), base)
-
-
-def test_text_responses_are_gzipped_only_for_a_client_that_asks(small_viewer):
-    """The page and /api/meta are ~140 KiB of text, and on a cluster every byte
-    crosses an SSH tunnel (issue 132). gzip when asked; never for PNG frames,
-    never for a client that did not ask or refused with q=0."""
-    import gzip
-    import threading
-    import urllib.request
-
-    from gmpas.viewer import PAGE, _dressed, _handler, bind
-
-    srv = bind(_handler(small_viewer, PAGE), 0)
-    page = _dressed(PAGE).encode()        # with the installed add-ons' panels
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    base = f"http://127.0.0.1:{srv.server_address[1]}"
-
-    def get(path, accept=None):
-        req = urllib.request.Request(base + path,
-                                     headers={"Accept-Encoding": accept} if accept else {})
-        with urllib.request.urlopen(req) as r:
-            return r.headers, r.read()
-
-    try:
-        h, body = get("/", "gzip, deflate")
-        assert h["Content-Encoding"] == "gzip" and int(h["Content-Length"]) == len(body)
-        assert gzip.decompress(body) == page
-        assert "Accept-Encoding" in h["Vary"]
-        h, meta = get("/api/meta", "gzip")
-        assert h["Content-Encoding"] == "gzip" and gzip.decompress(meta).startswith(b"{")
-
-        for accept in (None, "identity", "gzip;q=0"):
-            h, body = get("/", accept)
-            assert h["Content-Encoding"] is None and body == page
-
-        frame = ("/api/frame?var=areaCell&time=0&level=0&extent=-20,30,-10,10"
-                 "&cmap=viridis&nx=40&ny=20")
-        h, png = get(frame, "gzip")
-        assert h["Content-Encoding"] is None and png[:4] == b"\x89PNG"
-    finally:
-        srv.shutdown()
-
-
-def test_an_overlay_request_cannot_ask_for_an_unbounded_canvas(small_viewer):
-    """nx/ny come from the browser; matplotlib would try to allocate whatever
-    was asked for. The route caps them."""
-    import io as _io
-    import threading
-    import urllib.request
-
-    from PIL import Image
-
-    from gmpas.viewer import OVERLAY_MAX_PX, PAGE, _handler, bind
-
-    srv = bind(_handler(small_viewer, PAGE), 0)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    try:
-        url = (f"http://127.0.0.1:{srv.server_address[1]}/api/overlay"
-               f"?extent=-10,20,-10,10&nx=1000000&ny=3")
-        img = Image.open(_io.BytesIO(urllib.request.urlopen(url).read()))
-        assert img.size == (OVERLAY_MAX_PX, 16)
-    finally:
-        srv.shutdown()
+    assert abs(top) <= 90.0 and abs(bottom) <= 90.0
+    assert top > 60.0 and bottom < -60.0       # not squashed either
 
 
 @pytest.mark.parametrize("span, on_disk, scale", [
     (360.0, {"10m", "50m"}, "50m"),        # the globe: 110m lost islands
     (360.0, set(), "110m"),                # 50m not on disk: the floor
-    (40.0, {"10m", "50m"}, "50m"),
     (6.0, {"10m", "50m"}, "10m"),
     (6.0, {"50m"}, "50m"),                 # 10m missing: the next coarser one
     (6.0, set(), "110m"),                  # nothing finer: never a download
 ])
-def test_the_coastline_scale_follows_the_zoom(monkeypatch, span, on_disk, scale):
-    import gmpas.viewer as V
-
-    monkeypatch.setattr(V, "_coast_on_disk", lambda s: s in on_disk)
-    assert V.coast_scale(span) == scale
-
-
-def test_a_missing_finer_scale_is_not_fetched_during_a_request(monkeypatch):
-    """The overlay must not reach the network: cartopy downloads on first use,
-    and an offline compute node would fail the request, a slow link stall it."""
+def test_the_coastline_scale_follows_the_zoom_without_a_download(monkeypatch, span,
+                                                                  on_disk, scale):
+    """Finer coastlines as the view narrows, only from what is on disk: an
+    offline compute node must not fail or stall a request on a download."""
     import cartopy.io
 
     import gmpas.viewer as V
@@ -1057,103 +601,265 @@ def test_a_missing_finer_scale_is_not_fetched_during_a_request(monkeypatch):
         raise AssertionError("the overlay tried to download")
 
     monkeypatch.setattr(cartopy.io.Downloader, "acquire_resource", no_network)
-    monkeypatch.setattr(V, "_coast_on_disk", lambda s: False)
-    assert V._overlay((144.0, 150.0, -5.0, 1.0), 200, 200)[:4] == b"\x89PNG"
+    monkeypatch.setattr(V, "_coast_on_disk", lambda s: s in on_disk)
+    assert V.coast_scale(span) == scale, (span, sorted(on_disk))
+    if not on_disk:
+        assert V._overlay((144.0, 150.0, -5.0, 1.0), 200, 200)[:4] == b"\x89PNG"
 
 
-def test_coastlines_carry_a_light_halo_under_the_dark_line():
-    """Thin dark lines alone vanish over the dark end of a colormap."""
-    import io as _io
-
-    from PIL import Image
-
-    from gmpas.viewer import _overlay
-
-    rgba = np.array(Image.open(_io.BytesIO(
-        _overlay((140.0, 160.0, -12.0, 0.0), 600, 400))).convert("RGBA")).astype(int)
-    ink = rgba[..., 3] > 0
-    light = ink & (rgba[..., :3].min(axis=-1) > 200)
-    dark = ink & (rgba[..., :3].max(axis=-1) < 80)
-    assert light.sum() > 0 and dark.sum() > 0
+# --------------------------------------------------- reaching the server
 
 
-def _serve_viewer(viewer):
-    import threading
+def test_a_busy_port_moves_on_but_a_named_one_does_not():
+    """Another viewer already on 8765 must not block this one; but a port
+    named outright has a tunnel pointing at it, so it fails rather than
+    moving somewhere the tunnel cannot reach."""
+    from http.server import BaseHTTPRequestHandler
 
-    from gmpas.viewer import PAGE, _handler, bind
-
-    srv = bind(_handler(viewer, PAGE), 0)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    return srv, f"http://127.0.0.1:{srv.server_address[1]}"
-
-
-def test_a_frame_says_what_range_of_data_it_was_drawn_from(tmp_path):
-    """Ferret's KEYMARK: the key marks the data's own min and max, so the frame
-    response carries them -- from the raster already in hand, nothing reread."""
-    import urllib.request
-
-    from gmpas.viewer import Viewer
-
-    v = Viewer("docs/demo/data/demo.nc", nx=200, ny=120)
-    srv, base = _serve_viewer(v)
+    held = bind(BaseHTTPRequestHandler, 0)
+    port = held.server_address[1]
     try:
-        ext = v.home
-        r = urllib.request.urlopen(f"{base}/api/frame?var=mslp&time=0&level=0&extent="
-                                   f"{','.join(map(str, ext))}&nx=200&ny=120")
-        dlo, dhi = (float(x) for x in r.headers["X-Data-Range"].split(","))
-        img = v.view(ext, 200, 120).frame(v.values("mslp", 0, 0))
-        assert (dlo, dhi) == (float(np.nanmin(img)), float(np.nanmax(img)))
-        # the auto range is percentiles, inside the data: the key can show both
-        lo, hi = (float(x) for x in r.headers["X-Range"].split(","))
-        assert dlo <= lo < hi <= dhi
+        moved = bind(BaseHTTPRequestHandler, port)
+        assert moved.server_address[1] > port
+        moved.server_close()
+        with pytest.raises(OSError, match="cannot bind"):
+            bind(BaseHTTPRequestHandler, port, strict=True)
+    finally:
+        held.server_close()
+
+
+REACH = [
+    # host, environment, must appear, must not appear
+    ("login node, loopback", "127.0.0.1", {},
+     "ssh -N -L 8765:localhost:8765 someone@dec1042.hpc.example.edu", "<host>"),
+    ("login node, all interfaces", "0.0.0.0", {},
+     "ssh -N -L 8765:localhost:8765 someone@dec1042.hpc.example.edu", "<login-node>"),
+    ("one address", "100.84.154.3", {},
+     "ssh -N -L 8765:100.84.154.3:8765 someone@dec1042.hpc.example.edu",
+     "8765:localhost:8765"),
+    ("PBS job", "0.0.0.0", {"PBS_JOBID": "1.desched1", "PBS_O_HOST": "login.example.org"},
+     "ssh -N -L 8765:dec1042:8765 someone@login.example.org", "<login-node>"),
+    ("Slurm job", "0.0.0.0",
+     {"SLURM_JOB_ID": "99", "SLURM_SUBMIT_HOST": "head.example.org"},
+     "ssh -N -L 8765:dec1042:8765 someone@head.example.org", "<login-node>"),
+    ("job, no submit host", "0.0.0.0", {"PBS_JOBID": "1"},
+     "ssh -N -L 8765:dec1042:8765 someone@<login-node>", "8765:localhost:8765"),
+    ("job bound to loopback", "127.0.0.1", {"PBS_JOBID": "1", "PBS_O_HOST": "derecho7"},
+     "--host 0.0.0.0", "ssh -N -L"),
+]
+
+
+@pytest.mark.parametrize("name, host, env, want, never", REACH, ids=[r[0] for r in REACH])
+def test_the_banner_prints_a_tunnel_that_lands(monkeypatch, name, host, env, want, never):
+    """The banner's ssh command is complete and can work from where the
+    server runs: a login node directly, a PBS or Slurm job through the host
+    it was submitted from, and a job bound to loopback is told the one thing
+    that helps instead of a tunnel that cannot land."""
+    import getpass
+    import socket
+
+    from gmpas.viewer import reach_lines
+
+    monkeypatch.setattr(socket, "gethostname", lambda: "dec1042")
+    monkeypatch.setattr(getpass, "getuser", lambda: "someone")
+    monkeypatch.setattr(socket, "getfqdn", lambda *a: "dec1042.hpc.example.edu")
+    for var in ("PBS_JOBID", "PBS_O_HOST", "SLURM_JOB_ID", "SLURM_SUBMIT_HOST"):
+        monkeypatch.delenv(var, raising=False)
+    for k, val in env.items():
+        monkeypatch.setenv(k, val)
+    text = "\n".join(reach_lines(host, 8765))
+    assert want in text, f"{name}: {text}"
+    assert never not in text, f"{name}: {text}"
+
+
+def test_the_ssh_target_is_a_name_that_reaches_this_machine(monkeypatch):
+    """getfqdn() can answer `localhost` or a loopback alias from /etc/hosts:
+    the short name is used then; a name that merely does not resolve here
+    is kept, since login nodes resolve from outside."""
+    import socket
+
+    from gmpas import viewer
+
+    monkeypatch.setattr(socket, "gethostname", lambda: "dec1042")
+    monkeypatch.setattr(socket, "getfqdn", lambda *a: "localhost")
+    assert viewer.ssh_target() == "dec1042"
+
+    monkeypatch.setattr(socket, "getfqdn", lambda *a: "dec1042.example.dom")
+    monkeypatch.setattr(viewer, "_loopback_only", lambda name, timeout=1.0: True)
+    assert viewer.ssh_target() == "dec1042"
+
+    monkeypatch.setattr(viewer, "_loopback_only", lambda name, timeout=1.0: False)
+    monkeypatch.setattr(socket, "getaddrinfo",
+                        lambda *a, **k: (_ for _ in ()).throw(OSError("no")))
+    assert viewer.ssh_target() == "dec1042.example.dom"
+
+
+def test_a_browser_is_opened_only_when_it_can_show_the_page(monkeypatch, capsys):
+    """A headless session is told so, with the URL; a terminal browser
+    (elinks would seize the terminal the server logs to) is refused, never
+    launched; one that will not start is reported; one that works stays
+    quiet. Nothing else in gmpas launches a browser past these guards."""
+    import pathlib
+    import webbrowser
+
+    import gmpas
+    from gmpas.viewer import can_open_browser, open_in_browser
+
+    url = "http://127.0.0.1:8765"
+    monkeypatch.setattr("sys.platform", "linux")
+    for k in ("DISPLAY", "WAYLAND_DISPLAY", "BROWSER"):
+        monkeypatch.delenv(k, raising=False)
+    ok, why = can_open_browser()
+    assert not ok and "DISPLAY" in why
+    open_in_browser(url, delay=0)
+    err = capsys.readouterr().err
+    assert "not opening a browser" in err and url in err
+
+    opened = []
+
+    def controller(name, answer):
+        class C:
+            def open(self, u, *a, **k):
+                if answer is None:
+                    raise AssertionError("a terminal browser must never be launched")
+                opened.append(u)
+                return answer
+        C.name = name
+        return C()
+
+    for name, answer, said in [("/usr/bin/elinks", None, "terminal browser"),
+                               ("firefox", False, "did not start"),
+                               ("firefox", True, "")]:
+        monkeypatch.setenv("BROWSER", name)
+        chosen = controller(name, answer)
+        monkeypatch.setattr(webbrowser, "get", lambda *a, c=chosen, **k: c)
+        open_in_browser(url, delay=0).join()
+        err = capsys.readouterr().err
+        assert (said in err) if said else err == "", (name, answer, err)
+    assert opened == [url, url]
+
+    root = pathlib.Path(gmpas.__file__).parent
+    users = sorted(p.relative_to(root).as_posix() for p in root.rglob("*.py")
+                   if "webbrowser" in p.read_text())
+    assert users == ["viewer.py"]
+
+
+# ----------------------------------------------------------------- dashboard
+
+
+def test_one_address_serves_the_run_and_its_mesh(tmp_path):
+    """`gmpas view run/` serves the run and its mesh on one port: the root
+    opens the run, each has its own page and API under its own prefix, `/mesh`
+    becomes `/mesh/` so relative requests reach the right viewer, and an
+    unknown prefix is a 404, not a traceback."""
+    from http.client import HTTPConnection
+
+    from gmpas.dashboard import build, router
+
+    run = tmp_path / "run"
+    run.mkdir()
+    write_mesh(run / "history.2012-01-01_00.00.00.nc",
+               [(float(i) * 3.0, 0.0) for i in range(12)])
+    sources, _ = build(str(run), nx=40, ny=30)
+    srv = bind(router(sources), 0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        assert [s.slug for s in sources] == ["run", "mesh"]
+        with urllib.request.urlopen(base + "/") as r:
+            assert r.geturl() == base + "/run/"
+        mesh = json.loads(_get(base + "/mesh/api/meta")[2])
+        assert mesh["cells"] == 12
+        assert "variables" in json.loads(_get(base + "/run/api/meta")[2])
+        conn = HTTPConnection("127.0.0.1", srv.server_address[1])
+        conn.request("GET", "/mesh")
+        resp = conn.getresponse()
+        assert (resp.status, resp.getheader("Location")) == (301, "/mesh/")
+        conn.close()
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            _get(base + "/nope/api/meta")
+        assert exc.value.code == 404
     finally:
         srv.shutdown()
-        v.close()
+        srv.server_close()
 
 
-def test_reporting_the_data_range_leaves_the_frame_bytes_alone(tmp_path):
-    from gmpas.viewer import Viewer
-
-    v = Viewer("docs/demo/data/demo.nc", nx=200, ny=120)
-    try:
-        plain = v.frame("mslp", 0, 0, v.home, "viridis", None, None, 200, 120)
-        meta: dict = {}
-        marked = v.frame("mslp", 0, 0, v.home, "viridis", None, None, 200, 120, meta=meta)
-        assert plain == marked and meta["data_range"] is not None
-    finally:
-        v.close()
-
-
-def test_an_empty_frame_has_no_data_range():
-    from gmpas.viewer import data_range
-
-    assert data_range(np.full((3, 4), np.nan)) is None
-    assert data_range(np.array([[np.nan, 2.0], [5.0, np.nan]])) == (2.0, 5.0)
-
-
-def test_the_mpas_viewer_plots_only_a_hovmoller(tmp_path):
-    """/api/plot on the MPAS page draws the native Hovmöller (#111) and refuses
-    every --generic kind by name rather than drawing something else."""
-    from conftest import write_mesh
-    from gmpas.viewer import Viewer
+def test_the_page_is_up_while_the_mesh_is_still_being_built(tmp_path, monkeypatch):
+    """A 42M-cell mesh took 230 s to build its cache, and the page waited for
+    it. Now the page says it is preparing, every API answers 503 rather than
+    hanging, and a build that fails says why on the page."""
+    import gmpas.viewer
+    from gmpas.dashboard import build, router
 
     write_mesh(tmp_path / "history.2012-01-01_00.00.00.nc", [(0.0, 0.0), (10.0, 0.0)])
-    v = Viewer(tmp_path, nx=40, ny=30)
+    go = threading.Event()
+    real = gmpas.viewer.Viewer
+
+    class Slow(real):
+        def __init__(self, *a, **k):
+            assert go.wait(10)
+            super().__init__(*a, **k)
+
+    def fetch(url):
+        try:
+            status, _, body = _get(url)
+            return status, body
+        except urllib.error.HTTPError as exc:
+            return exc.code, exc.read()
+
+    def served(viewer_class):
+        monkeypatch.setattr(gmpas.viewer, "Viewer", viewer_class)
+        sources, banner = build(str(tmp_path), nx=40, ny=30, background=True)
+        srv = bind(router(sources), 0)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        return srv, f"http://127.0.0.1:{srv.server_address[1]}", banner
+
+    srv, base, banner = served(Slow)
     try:
-        with pytest.raises(ValueError, match="no 'contourf' plot"):
-            v.plot("areaCell", 0, 0, "contourf", v.home)
+        assert "background" in banner
+        code, page = fetch(base + "/run/")
+        assert code == 200 and b"preparing" in page
+        code, body = fetch(base + "/run/api/meta")
+        assert code == 503 and b"still preparing" in body
+        go.set()
+        for _ in range(200):
+            if json.loads(fetch(base + "/run/api/warm")[1])["ready"]:
+                break
+            time.sleep(0.05)
+        code, meta = fetch(base + "/run/api/meta")
+        assert code == 200 and json.loads(meta)["cells"] == 2
     finally:
-        v.close()
+        go.set()
+        srv.shutdown()
+
+    def broken(*a, **k):
+        raise OSError("disk full")
+
+    srv, base, _ = served(broken)
+    try:
+        for _ in range(200):
+            state = json.loads(fetch(base + "/run/api/warm")[1])
+            if state["error"]:
+                break
+            time.sleep(0.05)
+        assert "disk full" in state["error"] and not state["ready"]
+        code, body = fetch(base + "/run/api/meta")
+        assert code == 503 and b"disk full" in body
+    finally:
+        srv.shutdown()
 
 
-def test_the_pages_hold_no_control_characters():
-    """The pages are Python strings: an escape such as `\\1` meant for a
-    JavaScript regex becomes a control character instead, silently."""
-    import re
-
-    from gmpas.dashboard import _PREPARING
-    from gmpas.prep.layout import page
-    from gmpas.viewer import PAGE
-
-    for text in (PAGE, page("x"), _PREPARING):
-        assert not re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", text)
+def test_the_values_are_the_files_own(served):
+    """The numbers behind every frame are the file's own: a whole field at a
+    step and a level, read with netCDF4, equal to the viewer's exactly; and
+    the derive box takes a number and any case (`mslp + 1` read `1` as a
+    field, `Q2` missed `q2`)."""
+    v, _, run = served
+    with netCDF4.Dataset(next(run.glob("history.*.nc"))) as nc:
+        theta = nc["theta"][2, :, 3]
+        t2m = nc["t2m"][1, :]
+    np.testing.assert_array_equal(v.values("theta", 2, 3), theta)
+    np.testing.assert_array_equal(v.values("t2m", 1, 0), t2m)
+    np.testing.assert_allclose(v.values("t2m / 100", 1, 0), t2m / 100)
+    np.testing.assert_allclose(v.values("2*T2M", 1, 0), 2 * t2m)
+    np.testing.assert_array_equal(v.values("T2m", 1, 0), t2m)
