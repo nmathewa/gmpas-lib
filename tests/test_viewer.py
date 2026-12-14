@@ -795,10 +795,13 @@ def test_the_page_is_up_while_the_mesh_is_still_being_built(tmp_path, monkeypatc
     go = threading.Event()
     real = gmpas.viewer.Viewer
 
+    made = []
+
     class Slow(real):
         def __init__(self, *a, **k):
             assert go.wait(10)
             super().__init__(*a, **k)
+            made.append(self)
 
     def fetch(url):
         try:
@@ -828,6 +831,9 @@ def test_the_page_is_up_while_the_mesh_is_still_being_built(tmp_path, monkeypatc
             time.sleep(0.05)
         code, meta = fetch(base + "/run/api/meta")
         assert code == 200 and json.loads(meta)["cells"] == 2
+        # the first map's search tree is built before "ready", not on the
+        # first frame: most of that frame's wait on a big mesh
+        assert made[0].mesh._tree is not None
     finally:
         go.set()
         srv.shutdown()

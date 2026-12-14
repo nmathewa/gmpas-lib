@@ -70,18 +70,28 @@ def missing(path: Path) -> list[str]:
         return [n for n in NEEDS if n not in nc.variables]
 
 
+def built(mesh: MpasMesh) -> bool:
+    """Whether the mesh's dual is already in its cache."""
+    return (sidecar_path(mesh) / "meta.json").exists()
+
+
+def check(mesh: MpasMesh) -> None:
+    """Raise ValueError naming what the mesh file lacks for vertex fields."""
+    lacks = missing(mesh.path)
+    if lacks:
+        raise ValueError(
+            f"vertex fields need {', '.join(lacks)} from the mesh file, which "
+            f"{mesh.path.name} does not have: pass a mesh (grid, static or init) "
+            f"file that does, with -m")
+
+
 def load(mesh: MpasMesh, progress=None) -> Vertices:
     """The mesh's dual, from its cache, built first if it is not there yet.
     `progress(done, total)` follows a build. Raises ValueError naming what
     the mesh file lacks."""
     where = sidecar_path(mesh)
-    if not (where / "meta.json").exists():
-        lacks = missing(mesh.path)
-        if lacks:
-            raise ValueError(
-                f"vertex fields need {', '.join(lacks)} from the mesh file, which "
-                f"{mesh.path.name} does not have: pass a mesh (grid, static or init) "
-                f"file that does, with -m")
+    if not built(mesh):
+        check(mesh)
         _build(mesh.path, where, progress)
     return Vertices(**{name: np.load(where / f"{name}.npy", mmap_mode="r")
                        for name in _ARRAYS})
@@ -92,6 +102,8 @@ def _build(path: Path, where: Path, progress=None) -> None:
     own that is renamed into place only when complete."""
     import netCDF4
     from numpy.lib.format import open_memmap
+
+    from .timing import Progress
 
     where.parent.mkdir(parents=True, exist_ok=True)
     _sweep_partials(where)
@@ -114,6 +126,7 @@ def _build(path: Path, where: Path, progress=None) -> None:
                 "lat_vertex": open_memmap(tmp / "lat_vertex.npy", "w+", np.float64, (n_v,)),
             }
             blocks = list(range(0, n_v, BUILD_CHUNK)) + list(range(0, n_c, BUILD_CHUNK))
+            bar = Progress(len(blocks), unit="block")
             done = 0
             for i in range(0, n_v, BUILD_CHUNK):
                 j = min(i + BUILD_CHUNK, n_v)
@@ -124,6 +137,7 @@ def _build(path: Path, where: Path, progress=None) -> None:
                     (np.degrees(nc.variables["lonVertex"][i:j]) + 180.0) % 360.0 - 180.0
                 out["lat_vertex"][i:j] = np.degrees(nc.variables["latVertex"][i:j])
                 done += 1
+                bar.advance()
                 if progress is not None:
                     progress(done, len(blocks))
             for i in range(0, n_c, BUILD_CHUNK):
@@ -133,6 +147,7 @@ def _build(path: Path, where: Path, progress=None) -> None:
                 voc[np.arange(max_e)[None, :] >= edges[:, None]] = -1
                 out["vertices_on_cell"][i:j] = voc
                 done += 1
+                bar.advance()
                 if progress is not None:
                     progress(done, len(blocks))
             for arr in out.values():

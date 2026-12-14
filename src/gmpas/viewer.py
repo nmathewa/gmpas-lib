@@ -560,6 +560,8 @@ class Viewer:
         self._views = BuildCache()
         # the mesh's dual, for vertex fields: read on first use (gmpas.vertices)
         self._vertices = None
+        self._vertex_build: dict | None = None    # see vertices_progress
+        self._vertex_job_lock = threading.Lock()
         self._vertex_lock = threading.Lock()
         self._overlays = BuildCache()
         # point series: read on a background thread, polled through 202
@@ -588,14 +590,50 @@ class Viewer:
                              f"drawn as a map, clicked and asked for its largest "
                              f"or smallest value; {what} is not offered yet")
 
-    def vertices(self):
+    def vertices(self, progress=None):
         """The mesh's dual (gmpas.vertices), built on first use and kept."""
         from . import vertices as _vertices
 
         with self._vertex_lock:
             if self._vertices is None:
-                self._vertices = _vertices.load(self.mesh)
+                self._vertices = _vertices.load(self.mesh, progress=progress)
             return self._vertices
+
+    def vertices_progress(self) -> dict:
+        """Where the mesh's dual stands: "done", or "running" with [blocks
+        built, blocks]. The first ask starts the build on a thread of its own
+        -- minutes on a 42M-cell mesh -- so polling never blocks: the build
+        holds `_vertex_lock` throughout, and this takes only the job's own.
+        A mesh file without the connectivity is a ValueError naming it."""
+        from . import vertices as _vertices
+
+        if self._vertices is not None:
+            return {"state": "done"}
+        with self._vertex_job_lock:
+            state = self._vertex_build
+            if state is None:
+                if _vertices.built(self.mesh):         # built before: just open it
+                    self.vertices()
+                    return {"state": "done"}
+                _vertices.check(self.mesh)
+                state = self._vertex_build = {"progress": [0, 0], "error": None}
+
+                def work():
+                    def seen(done, total):
+                        state["progress"] = [done, total]
+                    try:
+                        self.vertices(progress=seen)
+                    except Exception as exc:           # said to the page, once asked
+                        state["error"] = f"{type(exc).__name__}: {exc}"
+
+                threading.Thread(target=work, name="gmpas-vertices",
+                                 daemon=True).start()
+            if state["error"]:
+                self._vertex_build = None              # asked again, tried again
+                raise ValueError(state["error"])
+        if self._vertices is not None:
+            return {"state": "done"}
+        return {"state": "running", "progress": list(state["progress"])}
 
     def describe(self) -> dict:
         out = []
@@ -2297,6 +2335,14 @@ def _handler(viewer: Viewer, html: str = ""):
                     self.send_header("Content-Length", str(len(png)))
                     self.end_headers()
                     return self.wfile.write(png)
+                if url.path == "/api/vertices":
+                    # a vertex field's first map builds the mesh's dual: a job
+                    # the page polls, with a bar, rather than one long request
+                    if not hasattr(viewer, "vertices_progress"):
+                        return self._send(b'{"state": "done"}', "application/json")
+                    state = viewer.vertices_progress()
+                    return self._send(json.dumps(state).encode(), "application/json",
+                                      202 if state["state"] == "running" else 200)
                 if url.path == "/api/reduce":
                     # a field reduced over time, built before it is drawn:
                     # asked about when big, then read as a job the page polls
@@ -4141,6 +4187,24 @@ async function reduceReady(ctrl){
   return false;
 }
 
+let vertexPoll=null;
+async function vertexReady(ctrl){
+  // the first vertex field on a mesh builds its dual: minutes at 3.75 km
+  const name=cur.name;
+  const r=await fetch("api/vertices", {signal:ctrl.signal});
+  const d=await r.json();
+  if(!r.ok){ reduceBar(null); say(d.error); return false; }
+  if(d.state==="done"){ reduceBar(null); VERTS_READY=true; return true; }
+  const [done, total]=d.progress;
+  reduceBar(total ? done/total : 0);
+  say(`building this mesh's vertex connectivity for ${name} (first vertex field `+
+      `on this mesh only): ${done} / ${total || "?"} blocks\u2026`);
+  clearTimeout(vertexPoll);
+  vertexPoll=setTimeout(()=>{ if(cur && cur.name===name) draw(); }, 700);
+  return false;
+}
+let VERTS_READY=false;
+
 async function draw(){
   if(!cur || HOLD) return;
   if(plotMode()) return drawPlot();
@@ -4155,6 +4219,7 @@ async function draw(){
   try{
   if(M.time_statistics && REDUCES.test(cur.name) && !(await reduceReady(ctrl))) return;
   else if(reduceKey){ reduceReady(ctrl).catch(()=>{}); }
+  if(cur.element==="vertex" && !VERTS_READY && !(await vertexReady(ctrl))) return;
   const b=outset(boxOf(view));
   const p=new URLSearchParams({var:cur.name,time:$("#time").value,
     level:$("#level").value,extent:b.join(","),cmap:$("#cmap").value,

@@ -199,3 +199,47 @@ def test_a_vertex_field_plots(run, tmp_path, how):
         assert main(["plot", str(path), "vorticity", "-o", str(out), *extra]) == 0
         out = tmp_path / ("p.png" if how == "plot" else "p_1.png")
     assert out.read_bytes()[:4] == b"\x89PNG"
+
+
+def test_the_first_vertex_field_builds_the_dual_as_a_job_the_page_polls(tmp_path):
+    """The build runs on its own thread with [blocks built, blocks] to show;
+    once done, the map draws, and the next start finds it built (#13)."""
+    import time
+
+    from gmpas.viewer import Viewer
+
+    path, _ = voronoi_run(tmp_path / "history.2012-01-01_00.00.00.nc")
+    v = Viewer(path, nx=60, ny=30)
+    try:
+        seen = []
+        for _ in range(400):
+            state = v.vertices_progress()
+            seen.append(state)
+            if state["state"] == "done":
+                break
+            assert state["state"] == "running" and len(state["progress"]) == 2
+            time.sleep(0.01)
+        assert seen[-1] == {"state": "done"}
+        png, _, _ = v.frame("vorticity", 0, 0, (-90, 90, -45, 45), "viridis", None, None)
+        assert png[:4] == b"\x89PNG"
+    finally:
+        v.close()
+    again = Viewer(path, nx=60, ny=30)
+    try:
+        assert again.vertices_progress() == {"state": "done"}
+    finally:
+        again.close()
+
+
+def test_a_mesh_without_the_dual_is_refused_before_any_build(tmp_path):
+    from gmpas.viewer import Viewer
+
+    path, _ = voronoi_run(tmp_path / "history.2012-01-01_00.00.00.nc",
+                          cells_on_vertex=False)
+    v = Viewer(path, nx=60, ny=30)
+    try:
+        with pytest.raises(ValueError, match="cellsOnVertex"):
+            v.vertices_progress()
+        assert v._vertex_build is None
+    finally:
+        v.close()

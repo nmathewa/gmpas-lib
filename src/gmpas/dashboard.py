@@ -350,6 +350,18 @@ def _install(source: Source, viewer, sources: list[Source]) -> None:
             viewer, dressed(prep_page(f"gmpas · {viewer.hfun.path.name}")))
 
 
+def _first_map(warm: Warmup, mesh) -> None:
+    """Build the pixel-to-cell search tree before the page is called ready.
+
+    Every first frame needs it, whatever the field, box or window, and on a
+    big mesh it is most of the wait: 6.8 of 7.6 s at 42M cells. Started with
+    the server, it is ready by the time a tunnel is up and a browser is
+    pointed at it, where on first request the page sat on a blank map."""
+    warm.phase = f"preparing the first map ({mesh.n_cells:,} cells, once per start)"
+    warm.done = warm.total = 0
+    mesh.tree()
+
+
 def _build_in_background(data_path, mesh_path, hfun_path, nx, ny):
     """Serve at once; open the run and its mesh behind a progress page.
 
@@ -396,6 +408,7 @@ def _build_in_background(data_path, mesh_path, hfun_path, nx, ny):
         try:
             if data_path is not None:
                 run = Viewer(data_path, mesh_path, nx=nx, ny=ny)
+                _first_map(warm, run.mesh)
                 mesh = MeshViewer(run.mesh, nx=nx, ny=ny)
                 n_vars = len(run.series.variables("nCells"))
                 sources[0].detail = f"{len(run.series)} steps · {n_vars} cell variables"
@@ -404,6 +417,7 @@ def _build_in_background(data_path, mesh_path, hfun_path, nx, ny):
                 _install(sources[1], mesh, sources)
             else:
                 mesh = MeshViewer(mesh_path, nx=nx, ny=ny)
+                _first_map(warm, mesh.mesh)
                 sources[0].detail = f"{mesh.mesh.path.name} · {mesh.mesh.n_cells:,} cells"
                 _install(sources[0], mesh, sources)
             warm.phase = "ready"
