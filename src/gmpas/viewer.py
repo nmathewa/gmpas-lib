@@ -77,15 +77,8 @@ REDUCED_KEPT = 8
 #: a figure-per-frame GIF renders each step through matplotlib (~0.3 s each)
 GIF_FIGURE_FRAMES = 1000
 
-#: Deprecated: view caches are bounded by bytes now, not by entry count -- see
-#: `cache.view_budget` and GMPAS_VIEW_CACHE_MB. A count only bounds memory
-#: while entry size is fixed, and these entries scale with the browser window:
-#: twelve of them is ~178 MB at 1200x700 and ~1.1 GB at 3840x2160. Kept as a
-#: name so anything importing it still resolves.
-VIEW_LRU_SIZE = 12
-
 #: what each plot kind on the MPAS page uses -- the same table, and the same
-#: entries, as generic.KIND_CAPS, so the page treats both viewers alike
+#: entries, as the lat/lon viewer's KIND_CAPS, so the page treats both alike
 KIND_CAPS = {
     "map": {"colour": True, "options": True, "pan": True, "frames": True,
             "probe": True, "gif": True, "data": False},
@@ -1246,7 +1239,7 @@ class Viewer:
 
     def _render_hovmoller(self, var, level, extent, cmap, vmin, vmax, hov,
                           figsize, dpi, meta=None) -> bytes:
-        """Drawn the way the --generic Hovmöller is: longitude across, time
+        """Drawn the way the lat/lon Hovmöller is: longitude across, time
         down by default, and the step rows reported for the page's marker."""
         import matplotlib
         matplotlib.use("Agg")
@@ -1925,7 +1918,7 @@ def _gzip_wanted(accept: str, ctype: str, size: int) -> bool:
 def _plot_extras(q: dict) -> dict:
     """The plot kind and probe point, passed on only when the page sent them.
 
-    Only the --generic page sends them, and only `GenericViewer` accepts them;
+    Only the lat/lon page sends them, and only ncvista's `GenericViewer` accepts them;
     the MPAS page never does, so `Viewer.figure`/`gif` keep their signatures.
     """
     out: dict = {}
@@ -1934,7 +1927,7 @@ def _plot_extras(q: dict) -> dict:
     if q.get("layers"):
         out["layers"] = q["layers"]            # JSON text; gmpas.layers checks it
     if q.get("colour"):
-        out["colour"] = q["colour"]            # JSON text; generic.clean_colour checks it
+        out["colour"] = q["colour"]            # JSON text; the viewer's clean_colour checks it
     for key in ("lon", "lat"):
         if q.get(key):
             out[key] = float(q[key])
@@ -2301,7 +2294,7 @@ def _handler(viewer: Viewer, html: str = ""):
                         f"panel on the right.")
                 if url.path == "/api/frame":
                     extent = [float(v) for v in q["extent"].split(",")]
-                    # colour options only for a viewer that has them (--generic);
+                    # colour options only for a viewer that has them (lat/lon);
                     # the MPAS viewer's frame call is exactly what it was
                     # `meta` comes back with the frame's data range (and, with
                     # colour options, the bar the image was drawn with)
@@ -3070,7 +3063,7 @@ body.layering #cmapsec,body.layering #rangesec,body.layering #coloursec{display:
      pointer-events:none}
 #bar{padding:8px 14px;border-top:1px solid var(--line)}
 #ramp{height:14px;border-radius:2px;border:1px solid var(--line)}
-/* --generic colour options: a row with out-of-range triangles either side */
+/* lat/lon colour options: a row with out-of-range triangles either side */
 .cbrow{display:flex;align-items:center}
 .cbrow #ramp{flex:1}
 #cbunder,#cbover{display:none;width:12px;height:16px;flex:none}
@@ -3439,7 +3432,7 @@ async function setProjection(name, centre){
 async function boot(){
   M = await (await fetch("api/meta")).json();
   $("#title").textContent = M.file;
-  if(M.palettes){                      // --generic: palettes grouped by their source
+  if(M.palettes){                      // lat/lon: palettes grouped by their source
     const names={common:"common", matplotlib:"matplotlib", cmocean:"cmocean",
                  ferret:"Ferret", grads:"GrADS"};
     Object.entries(M.palettes).forEach(([group, list])=>{
@@ -3454,7 +3447,7 @@ async function boot(){
     M.cmaps.forEach(c=>{
       const o=document.createElement("option");o.textContent=c;$("#cmap").append(o)});
   }
-  if(M.layer_schema){                  // --generic: colormap suggestions for layer forms
+  if(M.layer_schema){                  // lat/lon: colormap suggestions for layer forms
     const dl=document.createElement("datalist"); dl.id="lyCmaps";
     M.cmaps.forEach(c=>{ const o=document.createElement("option"); o.value=c;
       dl.append(o); });
@@ -3801,7 +3794,7 @@ function pick(name){
   ptRefresh();                 // the panel was about the variable we just left
   draw();
 }
-// --generic only: each variable says which plots it has (GenericViewer.kinds),
+// lat/lon only: each variable says which plots it has (GenericViewer.kinds),
 // and the MPAS page, whose variables carry no `kinds`, never shows the menu.
 // The kind survives a variable switch when the new variable has it too, so
 // stepping through fields as filled contours stays filled contours.
@@ -3822,7 +3815,7 @@ function plotMode(){
 // A plot is a whole matplotlib figure -- its own axes, labels and colorbar --
 // so the map's furniture (coastline overlay, graticule, colour ramp, pan and
 // zoom) steps aside rather than being drawn over or beside it.
-// What the current plot kind uses, from the server's table (gmpas/generic.py
+// What the current plot kind uses, from the server's table (the lat/lon viewer's
 // KIND_CAPS). The MPAS page sends none and only ever draws the fast map, so
 // the fallback is the map's own set.
 const LONLAT_ONLY="available in lon/lat view";
@@ -3936,7 +3929,7 @@ async function pollScan(){
 
 // Coastlines are lines, so they are drawn at the size they are shown -- the
 // map box on screen, outset, at the display's pixel ratio. Sizing them by
-// M.nx drew them at the data's resolution: on a 60x60 --generic grid that is
+// M.nx drew them at the data's resolution: on a 60x60 lat/lon grid that is
 // an 84-pixel image stretched over the whole map, coasts as smudges.
 function overlaySize(){
   const r=$("#wrap").getBoundingClientRect(), dpr=window.devicePixelRatio||1;
@@ -4041,7 +4034,7 @@ function graticule(){
   }
 }
 
-let lastBar=null;          // --generic: the server's description of the bar
+let lastBar=null;          // lat/lon: the server's description of the bar
 let lastData=null;         // [min,max] of the values the frame was drawn from
 // Ferret's KEYMARK: where the data really ends, on the key. A mark sits on the
 // ramp at the data min/max when they fall inside the colour range; when the
@@ -4134,7 +4127,7 @@ function colorbarSpec(spec, fmt){
 }
 
 // ------------------------------------------------------- colour options
-// --generic only: the fast map's bands, out-of-range and missing colours,
+// lat/lon only: the fast map's bands, out-of-range and missing colours,
 // reverse and power scale. Saved per file; sent as one JSON parameter the
 // server checks against the same table layers use.
 let COL={};
@@ -5038,7 +5031,7 @@ async function exportAs(kind, label){
     nx:Math.round(M.nx*OUTSET), ny:Math.round(M.ny*OUTSET)});
   if($("#vmin").value) p.set("vmin",$("#vmin").value);
   if($("#vmax").value) p.set("vmax",$("#vmax").value);
-  if(cur.kinds){                       // --generic: export what is on screen
+  if(cur.kinds){                       // lat/lon: export what is on screen
     p.set("kind", $("#kind").value);
     if($("#kind").value==="layers") p.set("layers", JSON.stringify(LY));
     if(colourParam()) p.set("colour", colourParam());
@@ -5268,7 +5261,7 @@ $("#wrap").onpointerup = async ev=>{
     time:$("#time").value,level:$("#level").value});
   const res=await fetch("api/probe?"+q);
   const d=await res.json();
-  if(!res.ok || d.value===undefined){      // --generic has no derived probe
+  if(!res.ok || d.value===undefined){      // lat/lon has no derived probe
     const why=(d && d.error) ? String(d.error).replace(/^[A-Za-z]*Error: /, "")
                              : "no value here";
     $("#probe2").textContent=why;

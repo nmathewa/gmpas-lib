@@ -464,14 +464,6 @@ def _writing(path: Path):
         ) from exc
 
 
-def _save(path: Path, arr: np.ndarray) -> None:
-    """`np.save` that has actually reached the disk when it returns."""
-    with _writing(path), open(path, "wb") as fp:
-        np.lib.format.write_array(fp, np.ascontiguousarray(arr))
-        fp.flush()
-        os.fsync(fp.fileno())
-
-
 def _cache_bytes(nc) -> int:
     """Size of the finished cache, from the netCDF header alone -- no reads.
 

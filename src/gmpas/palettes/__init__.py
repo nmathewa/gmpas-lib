@@ -1,11 +1,11 @@
-"""Colour palettes for `--generic`: matplotlib, cmocean, Ferret and GrADS.
+"""Colour palettes for the lat/lon page: matplotlib, cmocean, Ferret and GrADS.
 
 Everything here is registered into matplotlib's colormap registry under a
 namespaced name -- `cmo.thermal`, `ferret.rnb2`, `grads.rainbow` -- so a name
 means the same thing to a layer's validation, the fast map's palette and a
 matplotlib figure.
 
-Registration happens on first use from a `--generic` code path, never on
+Registration happens on first use from a lat/lon code path, never on
 `import gmpas`: the MPAS viewer offers its own fixed list and does not change.
 The registry is process-wide, so in a process that also serves MPAS those
 names would resolve there too; the MPAS page never offers them.
@@ -23,7 +23,7 @@ import numpy as np
 
 from . import grads, spk
 
-#: the matplotlib colormaps --generic has always offered
+#: the matplotlib colormaps the lat/lon page has always offered
 MATPLOTLIB = ("viridis", "plasma", "magma", "cividis", "turbo", "RdBu_r", "coolwarm",
               "BrBG", "Blues", "Spectral_r")
 
@@ -296,7 +296,7 @@ def extend_of(opts: dict) -> str:
 def scale(opts: dict, lo: float, hi: float):
     """(colormap, norm, band edges or None) for a colour-scale option set.
 
-    The one place that turns options into colours, used by layers, --generic
+    The one place that turns options into colours, used by layers, lat/lon
     figures and the fast map's encoder, so the three cannot disagree.
     """
     from matplotlib import colors

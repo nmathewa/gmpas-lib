@@ -243,3 +243,24 @@ def test_a_mesh_without_the_dual_is_refused_before_any_build(tmp_path):
         assert v._vertex_build is None
     finally:
         v.close()
+
+
+def test_a_cache_folder_that_cannot_be_written_is_said_plainly(tmp_path, monkeypatch):
+    """A shared, read-only mesh cache (HPC): the first vertex field says which
+    folder and what to set, not a bare PermissionError."""
+    import os
+
+    from gmpas.mesh import MpasMesh
+
+    if os.geteuid() == 0:
+        pytest.skip("root writes anywhere")
+    path, _ = voronoi_run(tmp_path / "history.2012-01-01_00.00.00.nc")
+    monkeypatch.setenv("GMPAS_CACHE_DIR", str(tmp_path / "shared"))
+    mesh = MpasMesh.load(path)                    # the mesh cache, while writable
+    shared = tmp_path / "shared"
+    shared.chmod(0o555)
+    try:
+        with pytest.raises(ValueError, match="cannot be written.*GMPAS_CACHE_DIR"):
+            V.load(mesh)
+    finally:
+        shared.chmod(0o755)

@@ -120,10 +120,10 @@ def detect_kind(paths, mesh_path: str = "") -> tuple[str, str]:
     - "mpas": the file has an `nCells` dimension. That alone decides it, mesh
       or no mesh: an MPAS diag file without its mesh must reach the MPAS
       reader's own "pass -m mesh.nc" message, never be drawn as something else.
-    - "generic": no `nCells`, and the --generic reader finds a 1D latitude and
+    - "generic": no `nCells`, and the lat/lon reader finds a 1D latitude and
       a 1D longitude on separate dimensions -- the same `_find_axis` it opens
       with, so the two cannot disagree.
-    - "ask": neither. The --generic viewer opens in its needs-setup state and
+    - "ask": neither. The lat/lon viewer (ncvista) opens in its needs-setup state and
       the page asks which dimension is which.
     """
     import netCDF4
@@ -219,8 +219,8 @@ def is_time_dim(da: xr.DataArray, dim: str) -> bool:
 
     The attributes of the dimension's own coordinate variable are the
     evidence: `standard_name: time`, `axis: T`, a `units` of the
-    `<unit> since <date>` shape, a datetime dtype. That is how the --generic
-    path already recognises time (generic._is_time), and it reads the file
+    `<unit> since <date>` shape, a datetime dtype. That is how the lat/lon
+    reader recognises time too, and it reads the file
     rather than trusting a spelling.
 
     The name is the fallback, for the bare record dimension MPAS history
@@ -250,7 +250,7 @@ def is_time_name(dim: str) -> bool:
     """Whether a dimension with no coordinate is time: by name alone.
 
     The exact spelling `Time`, or one of TIME_NAMES in lower case. Shared by
-    the MPAS reader and `--generic`, so a file reads the same in both.
+    the MPAS reader and the lat/lon one, so a file reads the same in both.
     """
     return dim == "Time" or dim in TIME_NAMES
 

@@ -105,9 +105,16 @@ def _build(path: Path, where: Path, progress=None) -> None:
 
     from .timing import Progress
 
-    where.parent.mkdir(parents=True, exist_ok=True)
-    _sweep_partials(where)
-    tmp = Path(tempfile.mkdtemp(prefix=where.name + ".partial-", dir=where.parent))
+    try:
+        where.parent.mkdir(parents=True, exist_ok=True)
+        _sweep_partials(where)
+        tmp = Path(tempfile.mkdtemp(prefix=where.name + ".partial-", dir=where.parent))
+    except PermissionError:
+        # a shared, read-only mesh cache (an HPC group folder) is the usual case
+        raise ValueError(
+            f"vertex fields need their connectivity cached beside the mesh cache, "
+            f"and {where.parent} cannot be written: set GMPAS_CACHE_DIR to a folder "
+            f"that can (the mesh cache is rebuilt or copied there)") from None
     (tmp / "builder").write_text(f"{os.uname().nodename} {os.getpid()}\n")
     print(f"gmpas: building the vertex connectivity of {path.name} at {where} "
           f"(first vertex field drawn on this mesh)", file=sys.stderr)

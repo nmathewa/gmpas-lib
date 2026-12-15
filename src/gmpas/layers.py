@@ -1,4 +1,4 @@
-"""Composite maps for `--generic`: a stack of layers, bottom to top.
+"""Composite maps: a stack of layers, bottom to top.
 
 A layer is one thing drawn on the map -- a filled contour of one field, contour
 lines of another at a different level, wind barbs, coastlines -- with its own
