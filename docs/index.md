@@ -85,7 +85,7 @@ MPAS-A output with 55 vertical levels:
 
 Overview <self>
 netCDF viewer <viewer>
-Scripting and chat <chat>
+Scripting <chat>
 ```
 
 ```{toctree}
