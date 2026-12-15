@@ -208,3 +208,23 @@ def test_a_colour_range_upside_down_or_not_a_number_is_said_not_drawn(page):
     page.dispatch_event("#vmax", "change")
     assert not page.evaluate(
         "() => document.querySelector('#vmin').classList.contains('bad')")
+
+
+def test_the_theme_switch_turns_the_page_light_and_is_remembered(page):
+    """A simple light/dark switch: the page's colours change with it, and a
+    reload keeps the choice (stored in this browser only)."""
+    bg = "() => getComputedStyle(document.body).backgroundColor"
+    page.evaluate("() => { try{ localStorage.removeItem('gmpas-theme'); }catch(e){} "
+                  "delete document.documentElement.dataset.theme; themeLabel(); }")
+    start = page.evaluate("() => themeNow()")
+    other = "light" if start == "dark" else "dark"
+    before = page.evaluate(bg)
+    page.click("#theme")
+    assert page.evaluate("() => document.documentElement.dataset.theme") == other
+    assert page.evaluate(bg) != before
+    assert page.locator("#theme").inner_text() == start      # offers the way back
+    page.reload(wait_until="networkidle")
+    assert page.evaluate("() => document.documentElement.dataset.theme") == other
+    page.click("#theme")                                     # leave it as found
+    assert page.evaluate("() => themeNow()") == start
+    assert page.js_errors == []

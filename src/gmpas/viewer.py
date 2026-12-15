@@ -2872,6 +2872,8 @@ def serve(data_path, mesh_path="", port=8765, nx=1200, ny=700, open_browser=Fals
 
 PAGE = """<!doctype html>
 <html><head><meta charset="utf-8"><title>gmpas view</title>
+<script>try{const t=localStorage.getItem("gmpas-theme");
+  if(t==="light"||t==="dark") document.documentElement.dataset.theme=t;}catch(e){}</script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20112%20112%22%20width%3D%22112%22%20height%3D%22112%22%20role%3D%22img%22%20aria-label%3D%22gmpas%22%3E%3CclipPath%20id%3D%22m565649%22%3E%3Cpath%20d%3D%22M105.28%2C56.00%20L80.64%2C98.68%20L31.36%2C98.68%20L6.72%2C56.00%20L31.36%2C13.32%20L80.64%2C13.32%20Z%22%2F%3E%3C%2FclipPath%3E%3Cg%20clip-path%3D%22url%28%23m565649%29%22%3E%3Cpath%20d%3D%22M43.14%2C37.44%20L33.50%2C54.14%20L14.22%2C54.14%20L4.58%2C37.44%20L14.22%2C20.74%20L33.50%2C20.74%20Z%22%20fill%3D%22%234a90d9%22%20opacity%3D%220.53%22%2F%3E%3Cpath%20d%3D%22M43.14%2C74.56%20L33.50%2C91.26%20L14.22%2C91.26%20L4.58%2C74.56%20L14.22%2C57.86%20L33.50%2C57.86%20Z%22%20fill%3D%22%234a90d9%22%20opacity%3D%220.53%22%2F%3E%3Cpath%20d%3D%22M75.28%2C18.89%20L65.64%2C35.59%20L46.36%2C35.59%20L36.72%2C18.89%20L46.36%2C2.19%20L65.64%2C2.19%20Z%22%20fill%3D%22%234a90d9%22%20opacity%3D%220.53%22%2F%3E%3Cpath%20d%3D%22M75.28%2C56.00%20L65.64%2C72.70%20L46.36%2C72.70%20L36.72%2C56.00%20L46.36%2C39.30%20L65.64%2C39.30%20Z%22%20fill%3D%22%234a90d9%22%20opacity%3D%221.00%22%2F%3E%3Cpath%20d%3D%22M75.28%2C93.11%20L65.64%2C109.81%20L46.36%2C109.81%20L36.72%2C93.11%20L46.36%2C76.41%20L65.64%2C76.41%20Z%22%20fill%3D%22%234a90d9%22%20opacity%3D%220.53%22%2F%3E%3Cpath%20d%3D%22M107.42%2C37.44%20L97.78%2C54.14%20L78.50%2C54.14%20L68.86%2C37.44%20L78.50%2C20.74%20L97.78%2C20.74%20Z%22%20fill%3D%22%234a90d9%22%20opacity%3D%220.53%22%2F%3E%3Cpath%20d%3D%22M107.42%2C74.56%20L97.78%2C91.26%20L78.50%2C91.26%20L68.86%2C74.56%20L78.50%2C57.86%20L97.78%2C57.86%20Z%22%20fill%3D%22%234a90d9%22%20opacity%3D%220.53%22%2F%3E%3C%2Fg%3E%3Cpath%20d%3D%22M105.28%2C56.00%20L80.64%2C98.68%20L31.36%2C98.68%20L6.72%2C56.00%20L31.36%2C13.32%20L80.64%2C13.32%20Z%22%20fill%3D%22none%22%20stroke%3D%22%234a90d9%22%20stroke-width%3D%224.2%22%2F%3E%3C%2Fsvg%3E">
 <style>
 /* --brand is the logo blue, for light backgrounds. --accent is the same
@@ -2880,7 +2882,21 @@ PAGE = """<!doctype html>
    Text sitting *on* the accent is near-black (5.64), not white (3.34). */
 :root{--bg:#16181c;--panel:#1e2127;--line:#2c313a;--fg:#e6e8ec;--dim:#9aa3b0;
       --brand:#2b6cb0;--accent:#4a90d9;--on-accent:#08121c;--field:#14161a;
+      --hover:#252932;--bad:#e88;
       color-scheme:dark}       /* native parts -- pickers, spinners, scrollbars -- dark too */
+/* The light theme: the brand blue itself is the accent here (5.6 against
+   white), with white text on it. Chosen by the system until the page's own
+   switch is used, which is remembered in this browser. The map's own marks
+   -- graticule, scale bar, point marker -- are white with a dark edge and
+   read on either theme, so they are left as they are. */
+:root[data-theme="light"]{--bg:#f4f5f7;--panel:#ffffff;--line:#d5d9e0;--fg:#1c1f24;
+      --dim:#59616e;--accent:#2b6cb0;--on-accent:#ffffff;--field:#ffffff;
+      --hover:#e8ecf1;--bad:#c0392b;color-scheme:light}
+@media (prefers-color-scheme: light){
+  :root:not([data-theme="dark"]){--bg:#f4f5f7;--panel:#ffffff;--line:#d5d9e0;
+      --fg:#1c1f24;--dim:#59616e;--accent:#2b6cb0;--on-accent:#ffffff;--field:#ffffff;
+      --hover:#e8ecf1;--bad:#c0392b;color-scheme:light}}
+.logo [fill="#e6e8ec"]{fill:var(--fg)}   /* the wordmark's letters follow the theme */
 *{box-sizing:border-box}
 body{margin:0;font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
      background:var(--bg);color:var(--fg);display:flex;height:100vh;overflow:hidden}
@@ -2904,7 +2920,7 @@ input[type=color]{background:var(--field);border:1px solid var(--line);border-ra
 input[type=range]{width:100%;accent-color:var(--accent)}
 #vars{flex:1;overflow-y:auto;padding:6px 0;min-height:60px}
 #vars div{padding:4px 14px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#vars div:hover{background:#252932}
+#vars div:hover{background:var(--hover)}
 #vars div.on{background:var(--accent);color:var(--on-accent)}
 #vars div.static{color:var(--dim);font-style:italic}
 #main{flex:1;display:flex;flex-direction:column;min-width:0}
@@ -2977,15 +2993,15 @@ body.layering #cmapsec,body.layering #rangesec,body.layering #coloursec{display:
 #scriptBox{width:100%;box-sizing:border-box;height:150px;font:11px monospace;
            margin-top:6px;resize:vertical;white-space:pre}
 #scriptsec .row{display:flex;gap:6px}
-#scripthint.bad{color:#e88}
-#vmin.bad,#vmax.bad{outline:1px solid #e88}
+#scripthint.bad{color:var(--bad)}
+#vmin.bad,#vmax.bad{outline:1px solid var(--bad)}
 /*gmpas:addon-css*/
 #lyJsonBox{width:100%;box-sizing:border-box;height:180px;font:11px monospace;margin-top:6px}
 #lyFig summary{cursor:pointer;color:var(--dim);font-size:11px;margin-top:8px}
 #hovmark{position:absolute;height:0;border-top:2px dashed #111;pointer-events:none;
          display:none;box-shadow:0 1px 0 #fffc}
 /* a field reduced over time being read: how far, across the top of the map */
-#reducebar{position:absolute;left:0;top:0;height:4px;width:0;background:#2f7dd3;
+#reducebar{position:absolute;left:0;top:0;height:4px;width:0;background:var(--accent);
            z-index:5;display:none;transition:width .3s}
 /* number inputs carry a wide intrinsic size; two to a row must share 220px */
 #hovbox .row>input,#hovbox .row>select{min-width:0;width:0;flex:1}
@@ -3033,8 +3049,8 @@ body.layering #cmapsec,body.layering #rangesec,body.layering #coloursec{display:
 #ptchart{width:100%;height:150px;display:none}
 #ptchart .ax{stroke:var(--line);stroke-width:1}
 #ptchart .ln{fill:none;stroke:var(--accent);stroke-width:1.5}
-#ptchart .lev{fill:#fff;stroke:none;opacity:.8}
-#ptchart .now{stroke:#fff;stroke-width:1;opacity:.5;stroke-dasharray:3 3}
+#ptchart .lev{fill:var(--fg);stroke:none;opacity:.8}
+#ptchart .now{stroke:var(--fg);stroke-width:1;opacity:.5;stroke-dasharray:3 3}
 #ptchart .hit{stroke:none;fill:transparent}
 #ptchart .pt{fill:var(--accent);stroke:none}
 #ptchart text{fill:var(--dim);font-size:9px}
@@ -3050,7 +3066,7 @@ body.layering #cmapsec,body.layering #rangesec,body.layering #coloursec{display:
 #keyhelp kbd{display:inline-block;min-width:22px;padding:0 5px;margin-right:8px;text-align:center;
   border:1px solid var(--line);border-radius:3px;background:var(--bg);font:11px monospace}
 #msg{position:absolute;top:14px;left:50%;transform:translateX(-50%);background:#000a;
-     padding:4px 10px;border-radius:4px;color:var(--dim);opacity:0;transition:opacity .2s;
+     padding:4px 10px;border-radius:4px;color:#c9ced6;opacity:0;transition:opacity .2s;
      pointer-events:none}
 #bar{padding:8px 14px;border-top:1px solid var(--line)}
 #ramp{height:14px;border-radius:2px;border:1px solid var(--line)}
@@ -3069,7 +3085,7 @@ body.layering #cmapsec,body.layering #rangesec,body.layering #coloursec{display:
 #ticks.edges{display:block;position:relative;height:1.3em}
 #ticks.edges span{position:absolute;white-space:nowrap}
 #cblabel{color:var(--dim);font-size:11px;margin-bottom:4px}
-button{background:#252932;color:var(--fg);border:1px solid var(--line);border-radius:4px;
+button{background:var(--hover);color:var(--fg);border:1px solid var(--line);border-radius:4px;
        padding:5px 9px;font:inherit;cursor:pointer}
 button:hover{border-color:var(--accent)}
 button:disabled{opacity:.5;cursor:default;border-color:var(--line)}
@@ -3128,6 +3144,7 @@ button.on{background:var(--accent);color:var(--on-accent);border-color:var(--acc
     <label style="white-space:nowrap"><input type="checkbox" id="grid" checked
       style="vertical-align:-1px"> grid</label>
     <button id="home">reset view</button>
+    <button id="theme" title="light or dark page">light</button>
     <button id="anim">▶ play</button>
     <span id="animstate"></span>
     <span id="keyhint" class="pin" title="press ? for every key">keys: \u2190\u2192 time \u00b7 \u2191\u2193 level \u00b7 space play \u00b7 ?</span>
@@ -3312,6 +3329,11 @@ button.on{background:var(--accent);color:var(--on-accent);border-color:var(--acc
   </div>
 </div>
 <script>
+function themeNow(){
+  const t=document.documentElement.dataset.theme;
+  return t || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+}
+function themeLabel(){ $("#theme").textContent = themeNow()==="light" ? "dark" : "light"; }
 const $=s=>document.querySelector(s);
 let M=null, cur=null, drawCtrl=null;
 let view=null, home=null, rendered=null;      // geographic state
@@ -5102,6 +5124,13 @@ function rangeChanged(){
 $("#vmin").onchange = rangeChanged; $("#vmax").onchange = rangeChanged;
 $("#reset").onclick = ()=>{ $("#vmin").value=""; $("#vmax").value=""; draw(); };
 $("#home").onclick = ()=>{ view={...home}; clamp(); schedule(0); };
+$("#theme").onclick = ()=>{
+  const t = themeNow()==="light" ? "dark" : "light";
+  document.documentElement.dataset.theme = t;
+  try{ localStorage.setItem("gmpas-theme", t); }catch(e){}
+  themeLabel();
+};
+themeLabel();
 
 // ncview-style keys. Each one does exactly what its control does -- it moves
 // the slider and fires the slider's own handler, or clicks the button -- so
