@@ -81,7 +81,7 @@ GIF_FIGURE_FRAMES = 1000
 #: entries, as the lat/lon viewer's KIND_CAPS, so the page treats both alike
 KIND_CAPS = {
     "map": {"colour": True, "options": True, "pan": True, "frames": True,
-            "probe": True, "gif": True, "data": False},
+            "probe": True, "gif": True, "data": True},
     "hovmoller": {"colour": True, "options": False, "pan": False, "frames": False,
                   "probe": False, "gif": False, "data": True},
     # MPAS only: a vertical section along a path, native cells and levels
@@ -3020,7 +3020,8 @@ body.layering #cmapsec,body.layering #rangesec,body.layering #coloursec{display:
           -webkit-user-drag:none;user-select:none}
 #over{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 #scale{position:absolute;left:14px;bottom:14px;color:#fff;font-size:11px;
-       text-shadow:0 0 3px #000,0 0 6px #000;pointer-events:none}
+       text-shadow:0 0 3px #000,0 0 6px #000;pointer-events:none;
+       background:#000a;padding:3px 6px 4px;border-radius:3px}
 #scalebar{height:5px;border:1px solid #fff;border-top:none;box-shadow:0 0 3px #000;
           margin-top:2px}
 #scaletext{display:block;font-variant-numeric:tabular-nums}
@@ -3401,6 +3402,7 @@ function clamp(){
 // gmpas/projection.auto_projection choose. "" is the lon/lat map.
 async function setProjection(name, centre){
   stopPlayback();
+  if(PT) ptClose();                 // its place on screen is not that place any more
   if(!name){
     P=null; $("#projhint").textContent="";
     home=fit(M.home);
@@ -3900,10 +3902,12 @@ function pickDerived(expr){
   const same=varNamed(expr);
   if(same){ pick(same.name); return; }
   stopPlayback();
+  if(cur && !shownBefore) shownBefore={name:cur.name, derived:!!cur.derived};
   const ops=(expr.match(/\\w+/g)||[]).map(varNamed).filter(Boolean);
   const lv=ops.length && ops.every(v=>v.levels===ops[0].levels && v.dim===ops[0].dim)
     ? ops[0] : null;
-  cur = {name: expr, label: expr, static: false, levels: lv ? lv.levels : 1};
+  cur = {name: expr, label: expr, static: false, levels: lv ? lv.levels : 1,
+         derived: true};
   [...$("#vars").children].forEach(d=>d.classList.remove("on"));
   $("#time").max=M.steps-1; $("#tlab").textContent=M.labels[$("#time").value|0];
   $("#level").max=cur.levels-1; $("#level").value=0; $("#llab").textContent=0;
@@ -4220,6 +4224,25 @@ async function vertexReady(ctrl){
 }
 let VERTS_READY=false;
 
+// What a refused frame undoes, so a bad entry cannot stick: a colour option
+// is saved in this browser, and a rejected one used to break every later
+// frame, after a reload too; a derived field that does not parse used to
+// leave the old map on screen under the new name.
+let COL_OK={}, shownBefore=null, afterDraw="";
+function refused(err){
+  if(/^colour:/.test(err||"") && JSON.stringify(COL)!==JSON.stringify(COL_OK)){
+    COL={...COL_OK};
+    try{ localStorage.setItem(colourKey(), JSON.stringify(COL)); }catch(e){}
+    colourForm(); afterDraw="not kept: "+err; draw(); return;
+  }
+  if(cur && cur.derived && shownBefore && shownBefore.name!==cur.name){
+    const back=shownBefore; shownBefore=null;
+    afterDraw="not shown: "+err;
+    back.derived ? pickDerived(back.name) : pick(back.name); return;
+  }
+  say(err);
+}
+
 async function draw(){
   if(!cur || HOLD) return;
   if(plotMode()) return drawPlot();
@@ -4239,13 +4262,12 @@ async function draw(){
   const p=new URLSearchParams({var:cur.name,time:$("#time").value,
     level:$("#level").value,extent:b.join(","),cmap:$("#cmap").value,
     nx:Math.round(M.nx*OUTSET), ny:Math.round(M.ny*OUTSET)});
-  if($("#vmin").value) p.set("vmin",$("#vmin").value);
-  if($("#vmax").value) p.set("vmax",$("#vmax").value);
+  rangeQ(p);
   if(colourParam()) p.set("colour", colourParam());
   projQ(p);
   const t0=performance.now();
   const r=await fetch("api/frame?"+p, {signal: ctrl.signal});
-  if(!r.ok){ say((await r.json()).error); return; }
+  if(!r.ok){ return refused((await r.json()).error); }
   const [lo,hi]=r.headers.get("X-Range").split(",").map(Number);
   lastBar = r.headers.get("X-Colorbar") ? JSON.parse(r.headers.get("X-Colorbar")) : null;
   const dr=r.headers.get("X-Data-Range");
@@ -4258,7 +4280,12 @@ async function draw(){
   preview();          // the frame is larger than the window: crop to the view
   lastRange=[lo,hi];
   colorbar(lo,hi); scalebar(); graticule(); renderAnimList();
-  say(`${cur.label} \u00b7 ${Math.round(performance.now()-t0)} ms`);
+  const note=afterDraw || (rangeProblem() ? "range not applied: "+rangeProblem() : "");
+  afterDraw="";
+  say((note ? note+" \u00b7 " : "")+(lastData ? "" : "no value in view is finite \u00b7 ")+
+      `${cur.label} \u00b7 ${Math.round(performance.now()-t0)} ms`);
+  COL_OK={...COL};      // what drew: the state a refused frame goes back to
+  shownBefore = cur.derived ? {name:cur.name, derived:true} : null;
   }catch(e){
     if(e.name==="AbortError") return;   // superseded by a newer draw()
     say(e);
@@ -4277,8 +4304,7 @@ async function drawPlot(){
       level:$("#level").value, kind:$("#kind").value, extent:boxOf(view).join(","),
       cmap:$("#cmap").value, lon:pt.lon, lat:pt.lat,
       w:Math.max(300, st.clientWidth-24), h:Math.max(220, st.clientHeight-24)});
-    if($("#vmin").value) p.set("vmin",$("#vmin").value);
-    if($("#vmax").value) p.set("vmax",$("#vmax").value);
+    rangeQ(p);
     if($("#kind").value==="layers") p.set("layers", JSON.stringify(LY));
     if($("#kind").value==="section")
       Object.entries(secParams()).forEach(([k,v])=>p.set(k,v));
@@ -4685,8 +4711,7 @@ async function drawHov(){
       level:$("#level").value, kind:"hovmoller", extent:boxOf(view).join(","),
       cmap:$("#cmap").value, w:Math.max(300, st.clientWidth-24),
       h:Math.max(220, st.clientHeight-24), ...hovParams()});
-    if($("#vmin").value) p.set("vmin",$("#vmin").value);
-    if($("#vmax").value) p.set("vmax",$("#vmax").value);
+    rangeQ(p);
     const t0=performance.now();
     const r=await fetch("api/plot?"+p, {signal: ctrl.signal});
     if(r.status===202){                 // fetch calls 202 ok: check it first
@@ -4978,6 +5003,10 @@ function panel(){
 $("#fps").addEventListener("input", panel);
 $("#quality").addEventListener("input", panel);
 $("#applyext").onclick = ()=>{
+  const bad=["#elon0","#elon1","#elat0","#elat1"].find(id=>{
+    const t=$(id).value.trim(); return t!=="" && !isFinite(Number(t)); });
+  if(bad){ say(`${$(bad).getAttribute("aria-label")}: ${$(bad).value.trim()} is not a number`);
+           return; }
   const g=(id,d)=>{ const v=parseFloat($(id).value); return isFinite(v)?v:d; };
   const b=boxOf(view);
   const box=[g("#elon0",b[0]), g("#elon1",b[1]), g("#elat0",b[2]), g("#elat1",b[3])];
@@ -5021,6 +5050,7 @@ async function exportAs(kind, label){
   if(kind==="gif" && !gifAllowed()){
     $("#exphint").textContent="animation not built"; return;
   }
+  if(rangeProblem()){ $("#exphint").textContent="not exported: "+rangeProblem(); return; }
   const btns=[...document.querySelectorAll("#expfig,#expnc,#expgif")];
   btns.forEach(b=>b.disabled=true);
   $("#exphint").textContent=`building ${label}\u2026`;
@@ -5029,8 +5059,7 @@ async function exportAs(kind, label){
     level:$("#level").value, extent:b.join(","), cmap:$("#cmap").value,
     style:$("#figstyle").value, fps:$("#fps").value,
     nx:Math.round(M.nx*OUTSET), ny:Math.round(M.ny*OUTSET)});
-  if($("#vmin").value) p.set("vmin",$("#vmin").value);
-  if($("#vmax").value) p.set("vmax",$("#vmax").value);
+  rangeQ(p);
   if(cur.kinds){                       // lat/lon: export what is on screen
     p.set("kind", $("#kind").value);
     if($("#kind").value==="layers") p.set("layers", JSON.stringify(LY));
@@ -5062,7 +5091,7 @@ async function exportAs(kind, label){
     $("#exphint").textContent=`${a.download} \u00b7 ${(blob.size/1048576).toFixed(1)} MB `+
                               `\u00b7 ${((performance.now()-t0)/1000).toFixed(1)}s`;
   }catch(e){ $("#exphint").textContent="export failed: "+plain(e); }
-  finally{ btns.forEach(b=>b.disabled=false); }
+  finally{ exportModes(); }       // back as this plot kind has them, not all on
 }
 $("#expfig").onclick = ()=>exportAs("figure","figure");
 $("#expnc").onclick  = ()=>exportAs("netcdf","netCDF");
@@ -5102,20 +5131,32 @@ function levelShown(){
   $("#level").style.display = one ? "none" : "";
   $("#lname").parentNode.style.display = one ? "none" : "";
 }
-// The colour range is checked before it is drawn: a minimum above the
-// maximum, or a word, used to draw a flat field or come back as an error
-function rangeChanged(){
+// The colour range is checked before it is used: a minimum above the
+// maximum, or a word, used to draw a flat field or come back as an error.
+// One rule for the boxes, every draw and the exports: a range that fails it
+// is not sent at all, so a draw already on its way, or a figure exported
+// meanwhile, cannot quietly use a range of its own.
+function rangeProblem(){
   const lo=$("#vmin").value.trim(), hi=$("#vmax").value.trim();
-  const bad = (lo && !isFinite(+lo)) ? `${lo} is not a number`
-            : (hi && !isFinite(+hi)) ? `${hi} is not a number`
-            : (lo && hi && +lo>=+hi) ? `the colour range runs from low to high: ${lo} is not below ${hi}`
-            : "";
+  return (lo && !isFinite(+lo)) ? `${lo} is not a number`
+       : (hi && !isFinite(+hi)) ? `${hi} is not a number`
+       : (lo && hi && +lo>=+hi) ? `the colour range runs from low to high: ${lo} is not below ${hi}`
+       : "";
+}
+function rangeQ(p){
+  if(rangeProblem()) return;
+  if($("#vmin").value) p.set("vmin",$("#vmin").value);
+  if($("#vmax").value) p.set("vmax",$("#vmax").value);
+}
+function rangeChanged(){
+  const bad=rangeProblem();
   $("#vmin").classList.toggle("bad", !!bad); $("#vmax").classList.toggle("bad", !!bad);
   if(bad){ say(bad); return; }
   draw();
 }
 $("#vmin").onchange = rangeChanged; $("#vmax").onchange = rangeChanged;
-$("#reset").onclick = ()=>{ $("#vmin").value=""; $("#vmax").value=""; draw(); };
+$("#reset").onclick = ()=>{ $("#vmin").value=""; $("#vmax").value="";
+  $("#vmin").classList.remove("bad"); $("#vmax").classList.remove("bad"); draw(); };
 $("#home").onclick = ()=>{ view={...home}; clamp(); schedule(0); };
 $("#theme").onclick = ()=>{
   const t = themeNow()==="light" ? "dark" : "light";
@@ -5302,6 +5343,11 @@ function ptKey(){ return JSON.stringify([cur&&cur.name, $("#level").value,
 // it: the time slider moves, the variable list is clicked. Every readout it
 // shows is stamped with which step it belongs to, and anything that stops
 // being true is cleared rather than left to be believed.
+function ptTitle(d){
+  const what = d.element==="vertex" ? ` \u00b7 vertex ${d.vertex}`
+             : d.cell>=0 ? ` \u00b7 cell ${d.cell}` : "";
+  $("#pttitle").textContent=`${d.lat}\u00b0, ${d.lon}\u00b0`+what;
+}
 function ptOpen(lon, lat, d){
   if(!caps().probe) return;
   const box=$("#point");
@@ -5313,12 +5359,13 @@ function ptOpen(lon, lat, d){
       profile:null, show:"series"};
   ptProfOffer();
   box.style.display="block";
-  $("#pttitle").textContent=`${d.lat}\u00b0, ${d.lon}\u00b0`+
-                            (d.cell>=0 ? ` \u00b7 cell ${d.cell}` : "");
+  ptTitle(d);
   ptValue(d.value);
   $("#ptchart").style.display="none";
-  $("#pthint").textContent="the value here, through the run";
-  $("#ptgo").disabled=false;
+  const onVertex = cur.element==="vertex";
+  $("#pthint").textContent = onVertex ? "a time series is offered for cell fields"
+                                      : "the value here, through the run";
+  $("#ptgo").disabled=onVertex;
   $("#ptstop").style.display="none";
   clearTimeout(ptPoll);
   if(!moved) ptPlace(lon, lat);
@@ -5716,8 +5763,7 @@ async function ptRefresh(){
     const d=await r.json();
     if(!PT || cur.name!==PT.var) return;
     PT.cell=d.cell; PT.snapped={lon:+d.lon, lat:+d.lat};
-    $("#pttitle").textContent=`${d.lat}\u00b0, ${d.lon}\u00b0`+
-                              (d.cell>=0 ? ` \u00b7 cell ${d.cell}` : "");
+    ptTitle(d);
     ptValue(d.value);
   }catch(e){ $("#pthint").textContent="probe failed: "+e; }
 }

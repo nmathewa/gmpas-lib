@@ -160,9 +160,17 @@ def serve(sources: list[Source], port: int = 8765, host: str = "127.0.0.1",
 
 _PREPARING = """<!doctype html>
 <html><head><meta charset="utf-8"><title>gmpas · preparing</title>
+<script>try{const t=localStorage.getItem("gmpas-theme");
+  if(t==="light"||t==="dark") document.documentElement.dataset.theme=t;}catch(e){}</script>
 <style>
 :root{--bg:#16181c;--panel:#1e2127;--line:#2c313a;--fg:#e6e8ec;--dim:#9aa3b0;
       --accent:#4a90d9;color-scheme:dark}
+/* light, as on the run page: the choice saved there, else the system */
+:root[data-theme="light"]{--bg:#f4f5f7;--panel:#ffffff;--line:#d5d9e0;--fg:#1c1f24;
+      --dim:#59616e;--accent:#2b6cb0;color-scheme:light}
+@media (prefers-color-scheme: light){
+  :root:not([data-theme="dark"]){--bg:#f4f5f7;--panel:#ffffff;--line:#d5d9e0;
+      --fg:#1c1f24;--dim:#59616e;--accent:#2b6cb0;color-scheme:light}}
 body{margin:0;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
      background:var(--bg);color:var(--fg)}
 main{max-width:560px;margin:14vh auto;padding:0 16px}

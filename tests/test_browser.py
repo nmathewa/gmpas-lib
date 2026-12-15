@@ -228,3 +228,53 @@ def test_the_theme_switch_turns_the_page_light_and_is_remembered(page):
     page.click("#theme")                                     # leave it as found
     assert page.evaluate("() => themeNow()") == start
     assert page.js_errors == []
+
+
+def test_a_bad_entry_is_said_and_never_sticks(page):
+    """From a UI test of 2026-12-15: entries the page refused used to stay.
+    Each case here is said in the status line and leaves the page working."""
+    msg = "() => document.querySelector('#msg').textContent"
+    ok = "() => document.querySelector('#data').src.startsWith('blob:')"
+
+    def settle():
+        page.wait_for_timeout(1200)
+
+    page.evaluate("() => pick('theta')")
+    settle()
+    # a colour option the server refuses is not kept, here or after a reload
+    gamma = page.locator("#colourForm .f", has_text="gamma").first.locator("input")
+    gamma.fill("1e9")
+    gamma.press("Enter")
+    settle()
+    assert "not kept" in page.evaluate(msg), page.evaluate(msg)
+    assert "gamma" not in (page.evaluate("() => localStorage.getItem(colourKey())") or "")
+    # a derived field that does not parse goes back to what was shown
+    page.fill("#deriveExpr", "nosuch + 1")
+    page.click("#deriveBtn")
+    settle()
+    assert page.evaluate("() => cur.name") == "theta", "the bad expression stayed"
+    assert "not shown" in page.evaluate(msg), page.evaluate(msg)
+    # a field with no finite value says so
+    page.fill("#deriveExpr", "theta / 0")
+    page.click("#deriveBtn")
+    settle()
+    assert "no value in view is finite" in page.evaluate(msg), page.evaluate(msg)
+    page.evaluate("() => pick('theta')")
+    settle()
+    # a word in an extent box is named, not ignored
+    page.fill("#elon0", "abc")
+    page.click("#applyext")
+    assert "abc is not a number" in page.evaluate(msg), page.evaluate(msg)
+    page.fill("#elon0", "")
+    # a colour range that runs backwards is neither drawn nor exported
+    page.fill("#vmin", "300")
+    page.fill("#vmax", "290")
+    page.press("#vmax", "Enter")
+    page.click("#expfig")
+    settle()
+    assert "not exported" in page.inner_text("#exphint"), page.inner_text("#exphint")
+    page.click("#reset")
+    settle()
+    # the map's netCDF export is on offer
+    assert not page.evaluate("() => document.querySelector('#expnc').disabled")
+    assert page.evaluate(ok) and page.js_errors == []
