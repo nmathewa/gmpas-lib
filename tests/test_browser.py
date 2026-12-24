@@ -230,6 +230,8 @@ def test_the_theme_switch_turns_the_page_light_and_is_remembered(page):
     assert page.js_errors == []
 
 
+# theta / 0 warns in numpy, as it does for a user; the page is what is tested
+@pytest.mark.filterwarnings("default::RuntimeWarning")
 def test_a_bad_entry_is_said_and_never_sticks(page):
     """From a UI test of 2026-12-15: entries the page refused used to stay.
     Each case here is said in the status line and leaves the page working."""
