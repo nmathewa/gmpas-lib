@@ -120,10 +120,11 @@ class MpasAccessor:
             return _plot.cell_field(self.mesh, values, **kwargs)
         if dim == "nEdges":
             return _plot.edge_field(self.mesh, values, **kwargs)
-        raise NotImplementedError(
-            f"{variable!r} lives on {dim}; only cell and edge fields are "
-            f"plotted directly. Vertex fields need the dual triangle mesh."
-        )
+        if dim == "nVertices":
+            kwargs.pop("method", None)          # always drawn on a pixel grid
+            return _plot.vertex_field(self.mesh, values, **kwargs)
+        raise NotImplementedError(f"{variable!r} lives on {dim}, which gmpas does "
+                                  f"not plot")
 
     def quiver(self, u: str, v: str, time: int = 0, level: int = 0,
                background: str = "", sel: dict[str, int] | None = None, **kwargs):

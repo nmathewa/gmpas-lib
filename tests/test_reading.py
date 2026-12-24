@@ -223,10 +223,6 @@ def test_fields_are_grouped_and_labelled_by_what_they_are(tmp_path, simple_mesh_
     assert spatial_dim(ds.u) == "nEdges"
     assert field_label(ds.mslp) == "mean sea level pressure [Pa]"
     ds.close()
-    run = open_mpas(tmp_path / "diag.nc", mesh=str(simple_mesh_file))
-    with pytest.raises(NotImplementedError, match="dual triangle mesh"):
-        run.mpas.plot("vorticity")
-    run.close()
     with pytest.raises(ValueError, match="cannot be drawn"):
         spatial_dim(xr.DataArray(np.zeros(3), dims=("Time",), name="t_index"))
 

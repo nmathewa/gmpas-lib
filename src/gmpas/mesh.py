@@ -85,7 +85,7 @@ def _header_dims(path: Path) -> tuple[int, int]:
         import netCDF4
 
         # under the one process-wide lock, as every netCDF access is: a
-        # signature computed on a worker thread while
+        # signature computed on a worker thread (the vertex build) while
         # another thread closes a file crashed inside HDF5 without it
         with netcdf.LOCK, netCDF4.Dataset(path) as nc:
             return (len(nc.dimensions.get("nCells", ())),

@@ -200,7 +200,7 @@ def _render_one(job):
     matplotlib.use("Agg")
 
     from .data import field_label
-    from .plot import cell_field, edge_field
+    from .plot import cell_field, edge_field, vertex_field
     from .series import Series
     from .style import Style, save_figure
 
@@ -223,6 +223,9 @@ def _render_one(job):
         if "nCells" in da.dims:
             fig, _ = cell_field(series.mesh, values, method=opts["method"],
                                 symmetric=opts["symmetric"], **common)
+        elif "nVertices" in da.dims:
+            fig, _ = vertex_field(series.mesh, values,
+                                  symmetric=opts["symmetric"], **common)
         else:
             fig, _ = edge_field(series.mesh, values,
                                 symmetric=opts["symmetric"], **common)
@@ -339,7 +342,7 @@ def _plot(args) -> int:
 
 def _plot_single(args) -> int:
     from .data import field_label, plottable, spatial_dim
-    from .plot import cell_field, edge_field
+    from .plot import cell_field, edge_field, vertex_field
     from .series import Series
     from .style import Style, save_figure
 
@@ -366,8 +369,10 @@ def _plot_single(args) -> int:
     elif dim == "nEdges":
         kwargs.pop("symmetric")
         fig, _ = edge_field(mesh, values, symmetric=args.symmetric, **kwargs)
+    elif dim == "nVertices":
+        fig, _ = vertex_field(mesh, values, **kwargs)
     else:
-        print(f"{args.var!r} lives on {dim}; only cell and edge fields plot.",
+        print(f"{args.var!r} lives on {dim}, which gmpas does not plot.",
               file=sys.stderr)
         return 1
 
