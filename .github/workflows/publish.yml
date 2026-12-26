@@ -28,8 +28,8 @@ jobs:
       - name: Build
         run: |
           python -m pip install --upgrade build
-          # core gmpas only: the add-ons live on their own branches and are
-          # installed from git, never published here
+          # core gmpas only: the add-ons are separate repositories and
+          # PyPI packages, each published from its own repository
           python -m build
 
       # pyproject.toml and __init__.py are already checked against each other by

@@ -1,14 +1,6 @@
 # Tests
 
 
-## Trying a chat model
-
-```bash
-python tests/chat_eval.py --list     # the cases; nothing is called
-python tests/chat_eval.py            # the 100 core cases, one request each
-python tests/chat_eval.py --all      # every case
-```
-
 ## Timing
 
 ```bash

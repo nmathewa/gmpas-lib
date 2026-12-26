@@ -84,7 +84,10 @@ def _header_dims(path: Path) -> tuple[int, int]:
     try:
         import netCDF4
 
-        with netCDF4.Dataset(path) as nc:
+        # under the one process-wide lock, as every netCDF access is: a
+        # signature computed on a worker thread while
+        # another thread closes a file crashed inside HDF5 without it
+        with netcdf.LOCK, netCDF4.Dataset(path) as nc:
             return (len(nc.dimensions.get("nCells", ())),
                     len(nc.dimensions.get("nEdges", ())))
     except Exception:
@@ -459,14 +462,6 @@ def _writing(path: Path):
             f"  Most likely {path.parent.parent} is full or over quota. "
             f"Free some space, or set GMPAS_CACHE_DIR to somewhere larger."
         ) from exc
-
-
-def _save(path: Path, arr: np.ndarray) -> None:
-    """`np.save` that has actually reached the disk when it returns."""
-    with _writing(path), open(path, "wb") as fp:
-        np.lib.format.write_array(fp, np.ascontiguousarray(arr))
-        fp.flush()
-        os.fsync(fp.fileno())
 
 
 def _cache_bytes(nc) -> int:

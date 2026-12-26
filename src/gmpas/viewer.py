@@ -77,18 +77,11 @@ REDUCED_KEPT = 8
 #: a figure-per-frame GIF renders each step through matplotlib (~0.3 s each)
 GIF_FIGURE_FRAMES = 1000
 
-#: Deprecated: view caches are bounded by bytes now, not by entry count -- see
-#: `cache.view_budget` and GMPAS_VIEW_CACHE_MB. A count only bounds memory
-#: while entry size is fixed, and these entries scale with the browser window:
-#: twelve of them is ~178 MB at 1200x700 and ~1.1 GB at 3840x2160. Kept as a
-#: name so anything importing it still resolves.
-VIEW_LRU_SIZE = 12
-
 #: what each plot kind on the MPAS page uses -- the same table, and the same
-#: entries, as generic.KIND_CAPS, so the page treats both viewers alike
+#: entries, as the lat/lon viewer's KIND_CAPS, so the page treats both alike
 KIND_CAPS = {
     "map": {"colour": True, "options": True, "pan": True, "frames": True,
-            "probe": True, "gif": True, "data": False},
+            "probe": True, "gif": True, "data": True},
     "hovmoller": {"colour": True, "options": False, "pan": False, "frames": False,
                   "probe": False, "gif": False, "data": True},
     # MPAS only: a vertical section along a path, native cells and levels
@@ -1128,7 +1121,7 @@ class Viewer:
 
     def _render_hovmoller(self, var, level, extent, cmap, vmin, vmax, hov,
                           figsize, dpi, meta=None) -> bytes:
-        """Drawn the way the --generic Hovmöller is: longitude across, time
+        """Drawn the way the lat/lon Hovmöller is: longitude across, time
         down by default, and the step rows reported for the page's marker."""
         import matplotlib
         matplotlib.use("Agg")
@@ -1788,7 +1781,7 @@ def _gzip_wanted(accept: str, ctype: str, size: int) -> bool:
 def _plot_extras(q: dict) -> dict:
     """The plot kind and probe point, passed on only when the page sent them.
 
-    Only the --generic page sends them, and only `GenericViewer` accepts them;
+    Only the lat/lon page sends them, and only ncvista's `GenericViewer` accepts them;
     the MPAS page never does, so `Viewer.figure`/`gif` keep their signatures.
     """
     out: dict = {}
@@ -1797,7 +1790,7 @@ def _plot_extras(q: dict) -> dict:
     if q.get("layers"):
         out["layers"] = q["layers"]            # JSON text; gmpas.layers checks it
     if q.get("colour"):
-        out["colour"] = q["colour"]            # JSON text; generic.clean_colour checks it
+        out["colour"] = q["colour"]            # JSON text; the viewer's clean_colour checks it
     for key in ("lon", "lat"):
         if q.get(key):
             out[key] = float(q[key])
@@ -2164,7 +2157,7 @@ def _handler(viewer: Viewer, html: str = ""):
                         f"panel on the right.")
                 if url.path == "/api/frame":
                     extent = [float(v) for v in q["extent"].split(",")]
-                    # colour options only for a viewer that has them (--generic);
+                    # colour options only for a viewer that has them (lat/lon);
                     # the MPAS viewer's frame call is exactly what it was
                     # `meta` comes back with the frame's data range (and, with
                     # colour options, the bar the image was drawn with)
@@ -2727,6 +2720,8 @@ def serve(data_path, mesh_path="", port=8765, nx=1200, ny=700, open_browser=Fals
 
 PAGE = """<!doctype html>
 <html><head><meta charset="utf-8"><title>gmpas view</title>
+<script>try{const t=localStorage.getItem("gmpas-theme");
+  if(t==="light"||t==="dark") document.documentElement.dataset.theme=t;}catch(e){}</script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20112%20112%22%20width%3D%22112%22%20height%3D%22112%22%20role%3D%22img%22%20aria-label%3D%22gmpas%22%3E%3CclipPath%20id%3D%22m565649%22%3E%3Cpath%20d%3D%22M105.28%2C56.00%20L80.64%2C98.68%20L31.36%2C98.68%20L6.72%2C56.00%20L31.36%2C13.32%20L80.64%2C13.32%20Z%22%2F%3E%3C%2FclipPath%3E%3Cg%20clip-path%3D%22url%28%23m565649%29%22%3E%3Cpath%20d%3D%22M43.14%2C37.44%20L33.50%2C54.14%20L14.22%2C54.14%20L4.58%2C37.44%20L14.22%2C20.74%20L33.50%2C20.74%20Z%22%20fill%3D%22%234a90d9%22%20opacity%3D%220.53%22%2F%3E%3Cpath%20d%3D%22M43.14%2C74.56%20L33.50%2C91.26%20L14.22%2C91.26%20L4.58%2C74.56%20L14.22%2C57.86%20L33.50%2C57.86%20Z%22%20fill%3D%22%234a90d9%22%20opacity%3D%220.53%22%2F%3E%3Cpath%20d%3D%22M75.28%2C18.89%20L65.64%2C35.59%20L46.36%2C35.59%20L36.72%2C18.89%20L46.36%2C2.19%20L65.64%2C2.19%20Z%22%20fill%3D%22%234a90d9%22%20opacity%3D%220.53%22%2F%3E%3Cpath%20d%3D%22M75.28%2C56.00%20L65.64%2C72.70%20L46.36%2C72.70%20L36.72%2C56.00%20L46.36%2C39.30%20L65.64%2C39.30%20Z%22%20fill%3D%22%234a90d9%22%20opacity%3D%221.00%22%2F%3E%3Cpath%20d%3D%22M75.28%2C93.11%20L65.64%2C109.81%20L46.36%2C109.81%20L36.72%2C93.11%20L46.36%2C76.41%20L65.64%2C76.41%20Z%22%20fill%3D%22%234a90d9%22%20opacity%3D%220.53%22%2F%3E%3Cpath%20d%3D%22M107.42%2C37.44%20L97.78%2C54.14%20L78.50%2C54.14%20L68.86%2C37.44%20L78.50%2C20.74%20L97.78%2C20.74%20Z%22%20fill%3D%22%234a90d9%22%20opacity%3D%220.53%22%2F%3E%3Cpath%20d%3D%22M107.42%2C74.56%20L97.78%2C91.26%20L78.50%2C91.26%20L68.86%2C74.56%20L78.50%2C57.86%20L97.78%2C57.86%20Z%22%20fill%3D%22%234a90d9%22%20opacity%3D%220.53%22%2F%3E%3C%2Fg%3E%3Cpath%20d%3D%22M105.28%2C56.00%20L80.64%2C98.68%20L31.36%2C98.68%20L6.72%2C56.00%20L31.36%2C13.32%20L80.64%2C13.32%20Z%22%20fill%3D%22none%22%20stroke%3D%22%234a90d9%22%20stroke-width%3D%224.2%22%2F%3E%3C%2Fsvg%3E">
 <style>
 /* --brand is the logo blue, for light backgrounds. --accent is the same
@@ -2735,7 +2730,21 @@ PAGE = """<!doctype html>
    Text sitting *on* the accent is near-black (5.64), not white (3.34). */
 :root{--bg:#16181c;--panel:#1e2127;--line:#2c313a;--fg:#e6e8ec;--dim:#9aa3b0;
       --brand:#2b6cb0;--accent:#4a90d9;--on-accent:#08121c;--field:#14161a;
+      --hover:#252932;--bad:#e88;
       color-scheme:dark}       /* native parts -- pickers, spinners, scrollbars -- dark too */
+/* The light theme: the brand blue itself is the accent here (5.6 against
+   white), with white text on it. Chosen by the system until the page's own
+   switch is used, which is remembered in this browser. The map's own marks
+   -- graticule, scale bar, point marker -- are white with a dark edge and
+   read on either theme, so they are left as they are. */
+:root[data-theme="light"]{--bg:#f4f5f7;--panel:#ffffff;--line:#d5d9e0;--fg:#1c1f24;
+      --dim:#59616e;--accent:#2b6cb0;--on-accent:#ffffff;--field:#ffffff;
+      --hover:#e8ecf1;--bad:#c0392b;color-scheme:light}
+@media (prefers-color-scheme: light){
+  :root:not([data-theme="dark"]){--bg:#f4f5f7;--panel:#ffffff;--line:#d5d9e0;
+      --fg:#1c1f24;--dim:#59616e;--accent:#2b6cb0;--on-accent:#ffffff;--field:#ffffff;
+      --hover:#e8ecf1;--bad:#c0392b;color-scheme:light}}
+.logo [fill="#e6e8ec"]{fill:var(--fg)}   /* the wordmark's letters follow the theme */
 *{box-sizing:border-box}
 body{margin:0;font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
      background:var(--bg);color:var(--fg);display:flex;height:100vh;overflow:hidden}
@@ -2759,7 +2768,7 @@ input[type=color]{background:var(--field);border:1px solid var(--line);border-ra
 input[type=range]{width:100%;accent-color:var(--accent)}
 #vars{flex:1;overflow-y:auto;padding:6px 0;min-height:60px}
 #vars div{padding:4px 14px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#vars div:hover{background:#252932}
+#vars div:hover{background:var(--hover)}
 #vars div.on{background:var(--accent);color:var(--on-accent)}
 #vars div.static{color:var(--dim);font-style:italic}
 #main{flex:1;display:flex;flex-direction:column;min-width:0}
@@ -2832,15 +2841,15 @@ body.layering #cmapsec,body.layering #rangesec,body.layering #coloursec{display:
 #scriptBox{width:100%;box-sizing:border-box;height:150px;font:11px monospace;
            margin-top:6px;resize:vertical;white-space:pre}
 #scriptsec .row{display:flex;gap:6px}
-#scripthint.bad{color:#e88}
-#vmin.bad,#vmax.bad{outline:1px solid #e88}
+#scripthint.bad{color:var(--bad)}
+#vmin.bad,#vmax.bad{outline:1px solid var(--bad)}
 /*gmpas:addon-css*/
 #lyJsonBox{width:100%;box-sizing:border-box;height:180px;font:11px monospace;margin-top:6px}
 #lyFig summary{cursor:pointer;color:var(--dim);font-size:11px;margin-top:8px}
 #hovmark{position:absolute;height:0;border-top:2px dashed #111;pointer-events:none;
          display:none;box-shadow:0 1px 0 #fffc}
 /* a field reduced over time being read: how far, across the top of the map */
-#reducebar{position:absolute;left:0;top:0;height:4px;width:0;background:#2f7dd3;
+#reducebar{position:absolute;left:0;top:0;height:4px;width:0;background:var(--accent);
            z-index:5;display:none;transition:width .3s}
 /* number inputs carry a wide intrinsic size; two to a row must share 220px */
 #hovbox .row>input,#hovbox .row>select{min-width:0;width:0;flex:1}
@@ -2866,7 +2875,8 @@ body.layering #cmapsec,body.layering #rangesec,body.layering #coloursec{display:
           -webkit-user-drag:none;user-select:none}
 #over{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 #scale{position:absolute;left:14px;bottom:14px;color:#fff;font-size:11px;
-       text-shadow:0 0 3px #000,0 0 6px #000;pointer-events:none}
+       text-shadow:0 0 3px #000,0 0 6px #000;pointer-events:none;
+       background:#000a;padding:3px 6px 4px;border-radius:3px}
 #scalebar{height:5px;border:1px solid #fff;border-top:none;box-shadow:0 0 3px #000;
           margin-top:2px}
 #scaletext{display:block;font-variant-numeric:tabular-nums}
@@ -2888,8 +2898,8 @@ body.layering #cmapsec,body.layering #rangesec,body.layering #coloursec{display:
 #ptchart{width:100%;height:150px;display:none}
 #ptchart .ax{stroke:var(--line);stroke-width:1}
 #ptchart .ln{fill:none;stroke:var(--accent);stroke-width:1.5}
-#ptchart .lev{fill:#fff;stroke:none;opacity:.8}
-#ptchart .now{stroke:#fff;stroke-width:1;opacity:.5;stroke-dasharray:3 3}
+#ptchart .lev{fill:var(--fg);stroke:none;opacity:.8}
+#ptchart .now{stroke:var(--fg);stroke-width:1;opacity:.5;stroke-dasharray:3 3}
 #ptchart .hit{stroke:none;fill:transparent}
 #ptchart .pt{fill:var(--accent);stroke:none}
 #ptchart text{fill:var(--dim);font-size:9px}
@@ -2905,11 +2915,11 @@ body.layering #cmapsec,body.layering #rangesec,body.layering #coloursec{display:
 #keyhelp kbd{display:inline-block;min-width:22px;padding:0 5px;margin-right:8px;text-align:center;
   border:1px solid var(--line);border-radius:3px;background:var(--bg);font:11px monospace}
 #msg{position:absolute;top:14px;left:50%;transform:translateX(-50%);background:#000a;
-     padding:4px 10px;border-radius:4px;color:var(--dim);opacity:0;transition:opacity .2s;
+     padding:4px 10px;border-radius:4px;color:#c9ced6;opacity:0;transition:opacity .2s;
      pointer-events:none}
 #bar{padding:8px 14px;border-top:1px solid var(--line)}
 #ramp{height:14px;border-radius:2px;border:1px solid var(--line)}
-/* --generic colour options: a row with out-of-range triangles either side */
+/* lat/lon colour options: a row with out-of-range triangles either side */
 .cbrow{display:flex;align-items:center}
 .cbrow #ramp{flex:1}
 #cbunder,#cbover{display:none;width:12px;height:16px;flex:none}
@@ -2924,7 +2934,7 @@ body.layering #cmapsec,body.layering #rangesec,body.layering #coloursec{display:
 #ticks.edges{display:block;position:relative;height:1.3em}
 #ticks.edges span{position:absolute;white-space:nowrap}
 #cblabel{color:var(--dim);font-size:11px;margin-bottom:4px}
-button{background:#252932;color:var(--fg);border:1px solid var(--line);border-radius:4px;
+button{background:var(--hover);color:var(--fg);border:1px solid var(--line);border-radius:4px;
        padding:5px 9px;font:inherit;cursor:pointer}
 button:hover{border-color:var(--accent)}
 button:disabled{opacity:.5;cursor:default;border-color:var(--line)}
@@ -2983,6 +2993,7 @@ button.on{background:var(--accent);color:var(--on-accent);border-color:var(--acc
     <label style="white-space:nowrap"><input type="checkbox" id="grid" checked
       style="vertical-align:-1px"> grid</label>
     <button id="home">reset view</button>
+    <button id="theme" title="light or dark page">light</button>
     <button id="anim">▶ play</button>
     <span id="animstate"></span>
     <span id="keyhint" class="pin" title="press ? for every key">keys: \u2190\u2192 time \u00b7 \u2191\u2193 level \u00b7 space play \u00b7 ?</span>
@@ -3167,6 +3178,11 @@ button.on{background:var(--accent);color:var(--on-accent);border-color:var(--acc
   </div>
 </div>
 <script>
+function themeNow(){
+  const t=document.documentElement.dataset.theme;
+  return t || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+}
+function themeLabel(){ $("#theme").textContent = themeNow()==="light" ? "dark" : "light"; }
 const $=s=>document.querySelector(s);
 let M=null, cur=null, drawCtrl=null;
 let view=null, home=null, rendered=null;      // geographic state
@@ -3241,6 +3257,7 @@ function clamp(){
 // gmpas/projection.auto_projection choose. "" is the lon/lat map.
 async function setProjection(name, centre){
   stopPlayback();
+  if(PT) ptClose();                 // its place on screen is not that place any more
   if(!name){
     P=null; $("#projhint").textContent="";
     home=fit(M.home);
@@ -3272,7 +3289,7 @@ async function setProjection(name, centre){
 async function boot(){
   M = await (await fetch("api/meta")).json();
   $("#title").textContent = M.file;
-  if(M.palettes){                      // --generic: palettes grouped by their source
+  if(M.palettes){                      // lat/lon: palettes grouped by their source
     const names={common:"common", matplotlib:"matplotlib", cmocean:"cmocean",
                  ferret:"Ferret", grads:"GrADS"};
     Object.entries(M.palettes).forEach(([group, list])=>{
@@ -3287,7 +3304,7 @@ async function boot(){
     M.cmaps.forEach(c=>{
       const o=document.createElement("option");o.textContent=c;$("#cmap").append(o)});
   }
-  if(M.layer_schema){                  // --generic: colormap suggestions for layer forms
+  if(M.layer_schema){                  // lat/lon: colormap suggestions for layer forms
     const dl=document.createElement("datalist"); dl.id="lyCmaps";
     M.cmaps.forEach(c=>{ const o=document.createElement("option"); o.value=c;
       dl.append(o); });
@@ -3634,7 +3651,7 @@ function pick(name){
   ptRefresh();                 // the panel was about the variable we just left
   draw();
 }
-// --generic only: each variable says which plots it has (GenericViewer.kinds),
+// lat/lon only: each variable says which plots it has (GenericViewer.kinds),
 // and the MPAS page, whose variables carry no `kinds`, never shows the menu.
 // The kind survives a variable switch when the new variable has it too, so
 // stepping through fields as filled contours stays filled contours.
@@ -3655,7 +3672,7 @@ function plotMode(){
 // A plot is a whole matplotlib figure -- its own axes, labels and colorbar --
 // so the map's furniture (coastline overlay, graticule, colour ramp, pan and
 // zoom) steps aside rather than being drawn over or beside it.
-// What the current plot kind uses, from the server's table (gmpas/generic.py
+// What the current plot kind uses, from the server's table (the lat/lon viewer's
 // KIND_CAPS). The MPAS page sends none and only ever draws the fast map, so
 // the fallback is the map's own set.
 const LONLAT_ONLY="available in lon/lat view";
@@ -3740,10 +3757,12 @@ function pickDerived(expr){
   const same=varNamed(expr);
   if(same){ pick(same.name); return; }
   stopPlayback();
+  if(cur && !shownBefore) shownBefore={name:cur.name, derived:!!cur.derived};
   const ops=(expr.match(/\\w+/g)||[]).map(varNamed).filter(Boolean);
   const lv=ops.length && ops.every(v=>v.levels===ops[0].levels && v.dim===ops[0].dim)
     ? ops[0] : null;
-  cur = {name: expr, label: expr, static: false, levels: lv ? lv.levels : 1};
+  cur = {name: expr, label: expr, static: false, levels: lv ? lv.levels : 1,
+         derived: true};
   [...$("#vars").children].forEach(d=>d.classList.remove("on"));
   $("#time").max=M.steps-1; $("#tlab").textContent=M.labels[$("#time").value|0];
   $("#level").max=cur.levels-1; $("#level").value=0; $("#llab").textContent=0;
@@ -3769,7 +3788,7 @@ async function pollScan(){
 
 // Coastlines are lines, so they are drawn at the size they are shown -- the
 // map box on screen, outset, at the display's pixel ratio. Sizing them by
-// M.nx drew them at the data's resolution: on a 60x60 --generic grid that is
+// M.nx drew them at the data's resolution: on a 60x60 lat/lon grid that is
 // an 84-pixel image stretched over the whole map, coasts as smudges.
 function overlaySize(){
   const r=$("#wrap").getBoundingClientRect(), dpr=window.devicePixelRatio||1;
@@ -3874,7 +3893,7 @@ function graticule(){
   }
 }
 
-let lastBar=null;          // --generic: the server's description of the bar
+let lastBar=null;          // lat/lon: the server's description of the bar
 let lastData=null;         // [min,max] of the values the frame was drawn from
 // Ferret's KEYMARK: where the data really ends, on the key. A mark sits on the
 // ramp at the data min/max when they fall inside the colour range; when the
@@ -3967,7 +3986,7 @@ function colorbarSpec(spec, fmt){
 }
 
 // ------------------------------------------------------- colour options
-// --generic only: the fast map's bands, out-of-range and missing colours,
+// lat/lon only: the fast map's bands, out-of-range and missing colours,
 // reverse and power scale. Saved per file; sent as one JSON parameter the
 // server checks against the same table layers use.
 let COL={};
@@ -4042,6 +4061,25 @@ async function reduceReady(ctrl){
   return false;
 }
 
+// What a refused frame undoes, so a bad entry cannot stick: a colour option
+// is saved in this browser, and a rejected one used to break every later
+// frame, after a reload too; a derived field that does not parse used to
+// leave the old map on screen under the new name.
+let COL_OK={}, shownBefore=null, afterDraw="";
+function refused(err){
+  if(/^colour:/.test(err||"") && JSON.stringify(COL)!==JSON.stringify(COL_OK)){
+    COL={...COL_OK};
+    try{ localStorage.setItem(colourKey(), JSON.stringify(COL)); }catch(e){}
+    colourForm(); afterDraw="not kept: "+err; draw(); return;
+  }
+  if(cur && cur.derived && shownBefore && shownBefore.name!==cur.name){
+    const back=shownBefore; shownBefore=null;
+    afterDraw="not shown: "+err;
+    back.derived ? pickDerived(back.name) : pick(back.name); return;
+  }
+  say(err);
+}
+
 async function draw(){
   if(!cur || HOLD) return;
   if(plotMode()) return drawPlot();
@@ -4060,13 +4098,12 @@ async function draw(){
   const p=new URLSearchParams({var:cur.name,time:$("#time").value,
     level:$("#level").value,extent:b.join(","),cmap:$("#cmap").value,
     nx:Math.round(M.nx*OUTSET), ny:Math.round(M.ny*OUTSET)});
-  if($("#vmin").value) p.set("vmin",$("#vmin").value);
-  if($("#vmax").value) p.set("vmax",$("#vmax").value);
+  rangeQ(p);
   if(colourParam()) p.set("colour", colourParam());
   projQ(p);
   const t0=performance.now();
   const r=await fetch("api/frame?"+p, {signal: ctrl.signal});
-  if(!r.ok){ say((await r.json()).error); return; }
+  if(!r.ok){ return refused((await r.json()).error); }
   const [lo,hi]=r.headers.get("X-Range").split(",").map(Number);
   lastBar = r.headers.get("X-Colorbar") ? JSON.parse(r.headers.get("X-Colorbar")) : null;
   const dr=r.headers.get("X-Data-Range");
@@ -4079,7 +4116,12 @@ async function draw(){
   preview();          // the frame is larger than the window: crop to the view
   lastRange=[lo,hi];
   colorbar(lo,hi); scalebar(); graticule(); renderAnimList();
-  say(`${cur.label} \u00b7 ${Math.round(performance.now()-t0)} ms`);
+  const note=afterDraw || (rangeProblem() ? "range not applied: "+rangeProblem() : "");
+  afterDraw="";
+  say((note ? note+" \u00b7 " : "")+(lastData ? "" : "no value in view is finite \u00b7 ")+
+      `${cur.label} \u00b7 ${Math.round(performance.now()-t0)} ms`);
+  COL_OK={...COL};      // what drew: the state a refused frame goes back to
+  shownBefore = cur.derived ? {name:cur.name, derived:true} : null;
   }catch(e){
     if(e.name==="AbortError") return;   // superseded by a newer draw()
     say(e);
@@ -4098,8 +4140,7 @@ async function drawPlot(){
       level:$("#level").value, kind:$("#kind").value, extent:boxOf(view).join(","),
       cmap:$("#cmap").value, lon:pt.lon, lat:pt.lat,
       w:Math.max(300, st.clientWidth-24), h:Math.max(220, st.clientHeight-24)});
-    if($("#vmin").value) p.set("vmin",$("#vmin").value);
-    if($("#vmax").value) p.set("vmax",$("#vmax").value);
+    rangeQ(p);
     if($("#kind").value==="layers") p.set("layers", JSON.stringify(LY));
     if($("#kind").value==="section")
       Object.entries(secParams()).forEach(([k,v])=>p.set(k,v));
@@ -4506,8 +4547,7 @@ async function drawHov(){
       level:$("#level").value, kind:"hovmoller", extent:boxOf(view).join(","),
       cmap:$("#cmap").value, w:Math.max(300, st.clientWidth-24),
       h:Math.max(220, st.clientHeight-24), ...hovParams()});
-    if($("#vmin").value) p.set("vmin",$("#vmin").value);
-    if($("#vmax").value) p.set("vmax",$("#vmax").value);
+    rangeQ(p);
     const t0=performance.now();
     const r=await fetch("api/plot?"+p, {signal: ctrl.signal});
     if(r.status===202){                 // fetch calls 202 ok: check it first
@@ -4799,6 +4839,10 @@ function panel(){
 $("#fps").addEventListener("input", panel);
 $("#quality").addEventListener("input", panel);
 $("#applyext").onclick = ()=>{
+  const bad=["#elon0","#elon1","#elat0","#elat1"].find(id=>{
+    const t=$(id).value.trim(); return t!=="" && !isFinite(Number(t)); });
+  if(bad){ say(`${$(bad).getAttribute("aria-label")}: ${$(bad).value.trim()} is not a number`);
+           return; }
   const g=(id,d)=>{ const v=parseFloat($(id).value); return isFinite(v)?v:d; };
   const b=boxOf(view);
   const box=[g("#elon0",b[0]), g("#elon1",b[1]), g("#elat0",b[2]), g("#elat1",b[3])];
@@ -4842,6 +4886,7 @@ async function exportAs(kind, label){
   if(kind==="gif" && !gifAllowed()){
     $("#exphint").textContent="animation not built"; return;
   }
+  if(rangeProblem()){ $("#exphint").textContent="not exported: "+rangeProblem(); return; }
   const btns=[...document.querySelectorAll("#expfig,#expnc,#expgif")];
   btns.forEach(b=>b.disabled=true);
   $("#exphint").textContent=`building ${label}\u2026`;
@@ -4850,9 +4895,8 @@ async function exportAs(kind, label){
     level:$("#level").value, extent:b.join(","), cmap:$("#cmap").value,
     style:$("#figstyle").value, fps:$("#fps").value,
     nx:Math.round(M.nx*OUTSET), ny:Math.round(M.ny*OUTSET)});
-  if($("#vmin").value) p.set("vmin",$("#vmin").value);
-  if($("#vmax").value) p.set("vmax",$("#vmax").value);
-  if(cur.kinds){                       // --generic: export what is on screen
+  rangeQ(p);
+  if(cur.kinds){                       // lat/lon: export what is on screen
     p.set("kind", $("#kind").value);
     if($("#kind").value==="layers") p.set("layers", JSON.stringify(LY));
     if(colourParam()) p.set("colour", colourParam());
@@ -4883,7 +4927,7 @@ async function exportAs(kind, label){
     $("#exphint").textContent=`${a.download} \u00b7 ${(blob.size/1048576).toFixed(1)} MB `+
                               `\u00b7 ${((performance.now()-t0)/1000).toFixed(1)}s`;
   }catch(e){ $("#exphint").textContent="export failed: "+plain(e); }
-  finally{ btns.forEach(b=>b.disabled=false); }
+  finally{ exportModes(); }       // back as this plot kind has them, not all on
 }
 $("#expfig").onclick = ()=>exportAs("figure","figure");
 $("#expnc").onclick  = ()=>exportAs("netcdf","netCDF");
@@ -4923,21 +4967,40 @@ function levelShown(){
   $("#level").style.display = one ? "none" : "";
   $("#lname").parentNode.style.display = one ? "none" : "";
 }
-// The colour range is checked before it is drawn: a minimum above the
-// maximum, or a word, used to draw a flat field or come back as an error
-function rangeChanged(){
+// The colour range is checked before it is used: a minimum above the
+// maximum, or a word, used to draw a flat field or come back as an error.
+// One rule for the boxes, every draw and the exports: a range that fails it
+// is not sent at all, so a draw already on its way, or a figure exported
+// meanwhile, cannot quietly use a range of its own.
+function rangeProblem(){
   const lo=$("#vmin").value.trim(), hi=$("#vmax").value.trim();
-  const bad = (lo && !isFinite(+lo)) ? `${lo} is not a number`
-            : (hi && !isFinite(+hi)) ? `${hi} is not a number`
-            : (lo && hi && +lo>=+hi) ? `the colour range runs from low to high: ${lo} is not below ${hi}`
-            : "";
+  return (lo && !isFinite(+lo)) ? `${lo} is not a number`
+       : (hi && !isFinite(+hi)) ? `${hi} is not a number`
+       : (lo && hi && +lo>=+hi) ? `the colour range runs from low to high: ${lo} is not below ${hi}`
+       : "";
+}
+function rangeQ(p){
+  if(rangeProblem()) return;
+  if($("#vmin").value) p.set("vmin",$("#vmin").value);
+  if($("#vmax").value) p.set("vmax",$("#vmax").value);
+}
+function rangeChanged(){
+  const bad=rangeProblem();
   $("#vmin").classList.toggle("bad", !!bad); $("#vmax").classList.toggle("bad", !!bad);
   if(bad){ say(bad); return; }
   draw();
 }
 $("#vmin").onchange = rangeChanged; $("#vmax").onchange = rangeChanged;
-$("#reset").onclick = ()=>{ $("#vmin").value=""; $("#vmax").value=""; draw(); };
+$("#reset").onclick = ()=>{ $("#vmin").value=""; $("#vmax").value="";
+  $("#vmin").classList.remove("bad"); $("#vmax").classList.remove("bad"); draw(); };
 $("#home").onclick = ()=>{ view={...home}; clamp(); schedule(0); };
+$("#theme").onclick = ()=>{
+  const t = themeNow()==="light" ? "dark" : "light";
+  document.documentElement.dataset.theme = t;
+  try{ localStorage.setItem("gmpas-theme", t); }catch(e){}
+  themeLabel();
+};
+themeLabel();
 
 // ncview-style keys. Each one does exactly what its control does -- it moves
 // the slider and fires the slider's own handler, or clicks the button -- so
@@ -5075,7 +5138,7 @@ $("#wrap").onpointerup = async ev=>{
     time:$("#time").value,level:$("#level").value});
   const res=await fetch("api/probe?"+q);
   const d=await res.json();
-  if(!res.ok || d.value===undefined){      // --generic has no derived probe
+  if(!res.ok || d.value===undefined){      // lat/lon has no derived probe
     const why=(d && d.error) ? String(d.error).replace(/^[A-Za-z]*Error: /, "")
                              : "no value here";
     $("#probe2").textContent=why;
@@ -5116,6 +5179,10 @@ function ptKey(){ return JSON.stringify([cur&&cur.name, $("#level").value,
 // it: the time slider moves, the variable list is clicked. Every readout it
 // shows is stamped with which step it belongs to, and anything that stops
 // being true is cleared rather than left to be believed.
+function ptTitle(d){
+  const what = d.cell>=0 ? ` \u00b7 cell ${d.cell}` : "";
+  $("#pttitle").textContent=`${d.lat}\u00b0, ${d.lon}\u00b0`+what;
+}
 function ptOpen(lon, lat, d){
   if(!caps().probe) return;
   const box=$("#point");
@@ -5127,8 +5194,7 @@ function ptOpen(lon, lat, d){
       profile:null, show:"series"};
   ptProfOffer();
   box.style.display="block";
-  $("#pttitle").textContent=`${d.lat}\u00b0, ${d.lon}\u00b0`+
-                            (d.cell>=0 ? ` \u00b7 cell ${d.cell}` : "");
+  ptTitle(d);
   ptValue(d.value);
   $("#ptchart").style.display="none";
   $("#pthint").textContent="the value here, through the run";
@@ -5530,8 +5596,7 @@ async function ptRefresh(){
     const d=await r.json();
     if(!PT || cur.name!==PT.var) return;
     PT.cell=d.cell; PT.snapped={lon:+d.lon, lat:+d.lat};
-    $("#pttitle").textContent=`${d.lat}\u00b0, ${d.lon}\u00b0`+
-                              (d.cell>=0 ? ` \u00b7 cell ${d.cell}` : "");
+    ptTitle(d);
     ptValue(d.value);
   }catch(e){ $("#pthint").textContent="probe failed: "+e; }
 }

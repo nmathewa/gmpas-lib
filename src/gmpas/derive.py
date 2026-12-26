@@ -1,6 +1,6 @@
 """The *derive* box: a small, fixed expression grammar over real field names.
 
-Shared by `viewer.Viewer` (MPAS) and `generic.GenericViewer` (`--generic`),
+Shared by `viewer.Viewer` (MPAS) and the lat/lon viewer served on the same page,
 so an expression means the same thing in both.
 
 Deliberately not eval()/exec(): the expression is untrusted input, reachable

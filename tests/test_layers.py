@@ -1,4 +1,10 @@
-"""Composite maps for --generic: layer stacks, validated and drawn."""
+"""Layer stacks: what a stack may say, and how it is bound and drawn on a run.
+
+A stack arrives from the page or a preset as untrusted JSON: every key,
+option and name is checked and refused by name, never passed through. A
+preset made for one run binds to another by field name, and a GIF of layers
+keeps the same colour ranges and contour values on every frame.
+"""
 
 from __future__ import annotations
 
@@ -6,20 +12,15 @@ import json
 
 import numpy as np
 import pytest
+import xarray as xr
 
 from gmpas import layers as L
 
-LAT = np.arange(90, -90.5, -5.0)
-LON = np.arange(0, 360, 5.0)
-PLEV = np.array([1000.0, 850.0, 500.0])
-
-
-# ---------------------------------------------------------------- the offer
-
-
-# ------------------------------------------------------------ validation
+pytest.importorskip("cartopy", reason="layers are drawn on a map")
 
 SPATIAL = ["t", "u", "v", "z"]
+
+
 COUNTS = {name: 3 for name in SPATIAL}
 
 
@@ -68,59 +69,106 @@ def test_options_are_coerced_to_their_types():
     assert isinstance(stack, L.Stack)
 
 
-def test_empty_options_fall_back_to_the_defaults():
-    stack = L.clean({"layers": [{"kind": "coastlines", "options": {"color": ""}}]},
-                    SPATIAL, COUNTS)
-    assert stack["layers"][0]["options"] == {}
-
-
-# ------------------------------------------------------------- the data
-
-
-# ----------------------------------------------------------- drawing
-
-
-# ------------------------------------------------------------ grid values
-
-
-# ------------------------------------------------------ figures and GIFs
-
-
-# ------------------------------------------------------------ presets
-
-PRESET = {"figure": {"title": "winds"},
-          "layers": [{"kind": "contourf", "var": "t", "level": 1,
-                      "options": {"cmap": "RdBu_r", "interval": 2}},
-                     {"kind": "quiver", "u": "u", "v": "v"},
-                     {"kind": "coastlines"}]}
-
-
-def test_the_mpas_viewer_draws_layers_from_its_own_mesh(tmp_path):
+@pytest.fixture(scope="module")
+def viewer(tmp_path_factory):
+    from conftest import EARTH_RADIUS, write_mesh
     from gmpas.viewer import Viewer
 
-    # layers reach an MPAS run through the cell under each pixel
-    # (viewer._MeshOnGrid, tests/test_mpas_layers.py); a run takes presets
-    # too, and the page's preset route is offered to whatever has them
-    assert hasattr(Viewer, "layer_stack") and hasattr(Viewer, "bind_preset")
+    folder = tmp_path_factory.mktemp("run")
+    rng = np.random.default_rng(0)
+    lon = rng.uniform(-180, 180, 500)
+    lat = np.degrees(np.arcsin(rng.uniform(-1, 1, 500)))
+    mesh = folder / "mesh.nc"
+    # cells wide enough to meet, so the map is drawn everywhere
+    areas = np.full(500, 0.85 * 4 * np.pi * EARTH_RADIUS ** 2 / 500)
+    write_mesh(mesh, list(zip(lon, lat, strict=True)), areas=areas)
+    with xr.open_dataset(mesh) as ds:
+        full = ds.load()
+    mesh.unlink()
+    n = full.sizes["nCells"]
+    full["sst"] = (("Time", "nCells"), np.degrees(full["latCell"].values)[None])
+    full["skintemp"] = (("Time", "nCells"), np.degrees(full["lonCell"].values)[None])
+    full["u10"] = (("Time", "nCells"), np.ones((1, n)))
+    full["v10"] = (("Time", "nCells"), np.zeros((1, n)))
+    full.to_netcdf(folder / "history.2012-01-01_00.00.00.nc")
+    v = Viewer(folder, nx=300, ny=150)
+    yield v
+    v.close()
 
 
-def test_an_unlisted_option_is_passed_on_and_a_near_miss_is_not():
-    stack = {"figure": {}, "layers": [
-        {"kind": "quiver", "u": "u", "v": "v", "options": {"pivot": "mid", "stride": 3}},
-        {"kind": "coastlines"}]}
-    got = L.clean(stack, ["u", "v"], {})
-    assert got["layers"][0]["options"] == {"mpl": {"pivot": "mid"}, "stride": 3}
-    assert L.clean(got, ["u", "v"], {})["layers"][0]["options"]["mpl"] == {"pivot": "mid"}
-    for options, says in [({"colour": "red"}, "did you mean 'color'"),
-                          ({"pivot": {"a": 1}}, "must be a plain option"),
-                          ({"_private": 1}, "must be a plain option"),
-                          ({f"o{i}": i for i in range(13)}, "at most 12")]:
-        with pytest.raises(ValueError, match=says):
-            L.clean({"figure": {}, "layers": [{"kind": "quiver", "u": "u", "v": "v",
-                                               "options": options}]}, ["u", "v"], {})
-    # the map's own layers take only what they list
-    with pytest.raises(ValueError, match="unknown option"):
-        L.clean({"figure": {}, "layers": [{"kind": "rivers",
-                                           "options": {"zorder": 3}}]}, [], {})
+PRESET = {"figure": {"projection": "Robinson", "title": "SST and wind"},
+          "layers": [{"kind": "contourf", "var": "sst", "options": {"levels": 8}},
+                     {"kind": "quiver", "u": "u10", "v": "v10"}]}
 
 
+def test_a_preset_is_renamed_only_where_it_must_be_on_a_run(viewer):
+    upper = json.loads(json.dumps(PRESET).replace('"sst"', '"SST"'))     # SST finds sst
+    got = viewer.bind_preset(upper, {"u10": "v10", "v10": "u10"})        # a mapping wins
+    assert [got["layers"][0]["var"], got["layers"][1]["u"], got["layers"][1]["v"]] == \
+        ["sst", "v10", "u10"]
+    assert got["layers"][0]["options"] == PRESET["layers"][0]["options"]
+    assert got["figure"] == PRESET["figure"]
+
+
+def test_a_preset_names_every_field_the_run_lacks(viewer):
+    from gmpas.layers import MissingVariables
+
+    alien = json.loads(json.dumps(PRESET))
+    alien["layers"][0]["var"], alien["layers"][1]["u"] = "t2m", "uwnd"
+    with pytest.raises(MissingVariables) as err:
+        viewer.bind_preset(alien)
+    assert err.value.missing == ["t2m", "uwnd"]
+    assert set(err.value.choices) >= {"sst", "u10", "v10"}
+
+
+@pytest.fixture(scope="module")
+def steps_run(tmp_path_factory):
+    """Three steps of a run whose field drifts, so an open colour range would
+    move from frame to frame."""
+    from conftest import EARTH_RADIUS, write_mesh
+    from gmpas.viewer import Viewer
+
+    folder = tmp_path_factory.mktemp("steps")
+    rng = np.random.default_rng(1)
+    lon = rng.uniform(-180, 180, 400)
+    lat = np.degrees(np.arcsin(rng.uniform(-1, 1, 400)))
+    base = folder / "mesh.tmp"
+    write_mesh(base, list(zip(lon, lat, strict=True)),
+               areas=np.full(400, 0.85 * 4 * np.pi * EARTH_RADIUS ** 2 / 400))
+    with xr.open_dataset(base) as ds:
+        mesh = ds.load()
+    base.unlink()
+    for step in range(3):
+        ds = mesh.copy(deep=True)
+        ds["sst"] = (("Time", "nCells"), (lat + 10.0 * step)[None])
+        ds["mslp"] = (("Time", "nCells"), (1000.0 + lon / 10 + step)[None])
+        ds.to_netcdf(folder / f"history.2012-01-0{step + 1}_00.00.00.nc")
+    v = Viewer(folder, nx=300, ny=150)
+    yield v
+    v.close()
+
+
+def test_a_gif_freezes_a_runs_colour_ranges_and_contour_values(steps_run):
+    import matplotlib.pyplot as plt
+
+    from gmpas import layers as L
+    from gmpas.viewer import _MeshOnGrid
+
+    extent = (-90.0, 90.0, -45.0, 45.0)
+    grid = _MeshOnGrid(steps_run, extent, 300, 150)
+    stack = steps_run.layer_stack({"layers": [
+        {"kind": "contourf", "var": "sst", "options": {"levels": 6}},
+        {"kind": "contour", "var": "mslp"},
+        {"kind": "contourf", "var": "sst", "options": {"levels": "0, 50, 300"}}]}, "sst")
+    frozen = L.freeze_ranges(grid, stack, 0, extent)
+    assert "vmin" in frozen["layers"][0]["options"]
+    assert "vmin" not in frozen["layers"][2]["options"]        # explicit levels win
+    levels = []
+    for step in (0, 2):
+        fig = plt.figure()
+        try:
+            ax = L.draw(grid, fig, frozen, step, 0, extent)
+            levels.append([list(c.levels) for c in ax.collections if hasattr(c, "levels")])
+        finally:
+            plt.close(fig)
+    assert levels[0] == levels[1]

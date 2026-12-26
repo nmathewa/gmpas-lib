@@ -151,11 +151,6 @@ def _step_real(label: str, **fields):
 step = _step_null
 
 
-def enabled(level: int = 1) -> bool:
-    """Whether timing is on at or above `level`. For guarding costly fields."""
-    return LEVEL >= level
-
-
 def _report() -> None:
     if not _totals:
         return

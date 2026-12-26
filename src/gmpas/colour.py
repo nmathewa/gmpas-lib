@@ -1,11 +1,11 @@
 """The one place a colour option becomes a colour, for every viewer.
 
-Both fast maps -- the MPAS one in `viewer.py` and the `--generic` one in
-`generic.py` -- offer the same palettes and the same colour options, and both
-send the browser the same description of them. That is only true because they
-call this module rather than each having its own copy: a second copy is how the
-two pages drift apart, and how a palette added for one silently misses the
-other.
+Both fast maps -- the MPAS one in `viewer.py` and the lat/lon one (ncvista's
+`GenericViewer`, on this page) -- offer the same palettes and the same colour
+options, and both send the browser the same description of them. That is only
+true because they call this module rather than each having its own copy: a
+second copy is how the two pages drift apart, and how a palette added for one
+silently misses the other.
 
 What lives here is the *policy*; the mechanism stays where it was. `palettes`
 turns options into a colormap and a norm, `palettes.encode` writes the indexed
@@ -130,7 +130,7 @@ def describe() -> dict:
     """What the page needs to build the picker, the bar and the colour form.
 
     Merged into each viewer's own `describe()`, so the MPAS page and the
-    --generic page are offered exactly the same colours.
+    lat/lon page are offered exactly the same colours.
 
     Cached because it depends on nothing and costs ~100 ms: sixty-three
     colormaps, each sampled at thirty-two stops. Every /api/meta was paying

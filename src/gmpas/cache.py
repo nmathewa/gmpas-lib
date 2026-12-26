@@ -1,11 +1,12 @@
 """A bounded, concurrent get-or-build cache for expensive per-view objects.
 
-Four viewers (`viewer`, `generic`, `prep.meshview`, `prep.hfunview`) each kept
+Each viewer (`viewer`, `prep.meshview`, and the add-ons' lat/lon and hfun
+viewers) kept
 their own pixel-to-cell indices and coastline overlays, and only one of them
 had solved the two problems that come with it:
 
   * **Bound it by bytes, not by entries.** A count is a proxy for memory that
-    holds only while entry size is fixed. `VIEW_LRU_SIZE = 12` is ~178 MB of
+    holds only while entry size is fixed. Twelve entries were ~178 MB of
     view indices at the 1200x700 default and ~1.1 GB at 3840x2160, and two of
     the four viewers used plain dicts that never evicted at all. The same
     reasoning already cost this project an OOM on a memory-capped login node

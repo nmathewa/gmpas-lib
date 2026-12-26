@@ -53,7 +53,7 @@ jobs:
       # The JavaScript rasterizer is a second implementation of the render
       # path; this is what stops it drifting from the Python one unnoticed.
       - name: check the browser draws what the server would
-        run: python -m pytest tests/test_demo.py -q
+        run: python -m pytest tests/test_render.py -q -k demo
 
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

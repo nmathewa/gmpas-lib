@@ -27,8 +27,19 @@ from __future__ import annotations
 
 _PAGE = """<!doctype html>
 <html><head><meta charset="utf-8"><title>__TITLE__</title>
+<script>try{const t=localStorage.getItem("gmpas-theme");
+  if(t==="light"||t==="dark") document.documentElement.dataset.theme=t;}catch(e){}</script>
 <style>
-:root{--bg:#16181c;--panel:#1e2127;--line:#2c313a;--fg:#e6e8ec;--dim:#9aa3b0;--accent:#5dcaa5}
+:root{--bg:#16181c;--panel:#1e2127;--line:#2c313a;--fg:#e6e8ec;--dim:#9aa3b0;--accent:#5dcaa5;
+      --field:#14161a;--hover:#252932;--on-accent:#08201a;color-scheme:dark}
+/* light, as on the run page: the choice saved there, else the system */
+:root[data-theme="light"]{--bg:#f4f5f7;--panel:#ffffff;--line:#d5d9e0;--fg:#1c1f24;
+      --dim:#59616e;--accent:#1f7a62;--field:#ffffff;--hover:#e8ecf1;
+      --on-accent:#ffffff;color-scheme:light}
+@media (prefers-color-scheme: light){
+  :root:not([data-theme="dark"]){--bg:#f4f5f7;--panel:#ffffff;--line:#d5d9e0;
+      --fg:#1c1f24;--dim:#59616e;--accent:#1f7a62;--field:#ffffff;--hover:#e8ecf1;
+      --on-accent:#ffffff;color-scheme:light}}
 *{box-sizing:border-box}
 body{margin:0;font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
      background:var(--bg);color:var(--fg);display:flex;height:100vh;overflow:hidden}
@@ -40,14 +51,14 @@ body{margin:0;font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-ser
 .sec{padding:10px 14px;border-bottom:1px solid var(--line);flex:none}
 .sec label{display:block;color:var(--dim);font-size:11px;letter-spacing:.04em;
            text-transform:uppercase;margin-bottom:6px}
-input[type=text]{width:100%;background:#14161a;color:var(--fg);
+input[type=text]{width:100%;background:var(--field);color:var(--fg);
   border:1px solid var(--line);border-radius:4px;padding:5px 6px;font:inherit}
 input[type=range]{width:100%;accent-color:var(--accent)}
 #fields{padding:2px 0}
 #fields div{padding:4px 14px;margin:0 -14px;cursor:pointer;white-space:nowrap;
             overflow:hidden;text-overflow:ellipsis}
-#fields div:hover{background:#252932}
-#fields div.on{background:var(--accent);color:#08201a}
+#fields div:hover{background:var(--hover)}
+#fields div.on{background:var(--accent);color:var(--on-accent)}
 #facts{flex:1;overflow-y:auto}
 #main{flex:1;display:flex;flex-direction:column;min-width:0}
 #right{width:220px;flex:none;background:var(--panel);border-left:1px solid var(--line);
@@ -83,19 +94,21 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 #wrap img{display:block;width:100%;height:100%;transform-origin:0 0;will-change:transform}
 #over{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 #scale{position:absolute;left:14px;bottom:14px;color:#fff;font-size:11px;
-       text-shadow:0 0 3px #000,0 0 6px #000;pointer-events:none}
+       text-shadow:0 0 3px #000,0 0 6px #000;pointer-events:none;
+       background:#000a;padding:3px 6px 4px;border-radius:3px}
 #scalebar{height:5px;border:1px solid #fff;border-top:none;box-shadow:0 0 3px #000;
           margin-top:2px}
 #scaletext{display:block;font-variant-numeric:tabular-nums}
 #msg{position:absolute;top:14px;left:50%;transform:translateX(-50%);background:#000a;
-     padding:4px 10px;border-radius:4px;color:var(--dim);opacity:0;transition:opacity .2s;
+     padding:4px 10px;border-radius:4px;color:#c9ced6;opacity:0;transition:opacity .2s;
      pointer-events:none}
 #bar{padding:8px 14px;border-top:1px solid var(--line)}
 #ramp{height:14px;border-radius:2px;border:1px solid var(--line)}
 #ticks{display:flex;justify-content:space-between;margin-top:3px;color:var(--dim);
        font-size:11px;font-variant-numeric:tabular-nums}
 #cblabel{color:var(--dim);font-size:11px;margin-bottom:4px}
-button{background:#252932;color:var(--fg);border:1px solid var(--line);border-radius:4px;
+button{background:var(--hover);color:var(--fg);border:1px solid var(--line);
+       border-radius:4px;
        padding:5px 9px;font:inherit;cursor:pointer}
 button:hover{border-color:var(--accent)}
 </style></head><body>

@@ -1,4 +1,4 @@
-# Scripting and chat
+# Scripting
 
 ## Scripting
 
@@ -71,38 +71,3 @@ figure(title="925 hPa", look="ferret")
 | `mark()`, `mark(lon=, lat=)` | mark a place on the map |
 
 > Note that this is not a Python script; it is parsed directly by gmpas.
-
-## Chat
-
-
-You can also use the optional LLM-based chat tool.
-
-<video width="100%" autoplay loop muted playsinline controls>
-  <source src="_static/gmpas-chat.webm" type="video/webm">
-  <source src="_static/gmpas-chat.mp4" type="video/mp4">
-</video>
-
-*Requests answered by gpt-oss:120b, named in `chat.conf`, on the demo MPAS file.*
-
-- A request in words (e.g. "wind speed over Africa, in Mercator").
-- The model is one you name in `~/.config/gmpas/chat.conf` (or `$GMPAS_CHAT_CONFIG`).
-- You can configure the API key, chat engine (e.g. ollama, anthropic or openai) and model selection in `chat.conf`.
-
-**Example**
-```
-provider = ollama
-url      = http://127.0.0.1:11434
-model    = qwen2.5-coder:7b
-```
-
-| key | value |
-|---|---|
-| `provider` | `ollama` (default), `openai`, `anthropic` |
-| `url` | the server; for `openai` the API base, e.g. `http://127.0.0.1:8000/v1` |
-| `model` | a model the server has |
-| `key` | optional; else `$GMPAS_CHAT_KEY` |
-| `timeout` | seconds, 120 |
-| `agent` | `on` (default) or `off` |
-| `log` | a file, or `off`; default `~/.local/share/gmpas/chat.jsonl` |
-
-> The chat runs on the gmpas scripting tool (no Python calls are involved).

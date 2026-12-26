@@ -1,8 +1,8 @@
 """The fast map's palette PNG, with colour options.
 
 `viewer._png` stays exactly as it is for everything that sets no colour
-option -- the MPAS viewer and a plain --generic map. This encoder is used only
-when a --generic map asks for bands, reversal, a power scale, or colours for
+option -- the MPAS viewer and a plain lat/lon map. This encoder is used only
+when a lat/lon map asks for bands, reversal, a power scale, or colours for
 out-of-range and missing cells, which need palette entries `_png` does not
 have.
 

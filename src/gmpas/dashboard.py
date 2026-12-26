@@ -160,9 +160,17 @@ def serve(sources: list[Source], port: int = 8765, host: str = "127.0.0.1",
 
 _PREPARING = """<!doctype html>
 <html><head><meta charset="utf-8"><title>gmpas · preparing</title>
+<script>try{const t=localStorage.getItem("gmpas-theme");
+  if(t==="light"||t==="dark") document.documentElement.dataset.theme=t;}catch(e){}</script>
 <style>
 :root{--bg:#16181c;--panel:#1e2127;--line:#2c313a;--fg:#e6e8ec;--dim:#9aa3b0;
       --accent:#4a90d9;color-scheme:dark}
+/* light, as on the run page: the choice saved there, else the system */
+:root[data-theme="light"]{--bg:#f4f5f7;--panel:#ffffff;--line:#d5d9e0;--fg:#1c1f24;
+      --dim:#59616e;--accent:#2b6cb0;color-scheme:light}
+@media (prefers-color-scheme: light){
+  :root:not([data-theme="dark"]){--bg:#f4f5f7;--panel:#ffffff;--line:#d5d9e0;
+      --fg:#1c1f24;--dim:#59616e;--accent:#2b6cb0;color-scheme:light}}
 body{margin:0;font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
      background:var(--bg);color:var(--fg)}
 main{max-width:560px;margin:14vh auto;padding:0 16px}
@@ -350,6 +358,18 @@ def _install(source: Source, viewer, sources: list[Source]) -> None:
             viewer, dressed(prep_page(f"gmpas · {viewer.hfun.path.name}")))
 
 
+def _first_map(warm: Warmup, mesh) -> None:
+    """Build the pixel-to-cell search tree before the page is called ready.
+
+    Every first frame needs it, whatever the field, box or window, and on a
+    big mesh it is most of the wait: 6.8 of 7.6 s at 42M cells. Started with
+    the server, it is ready by the time a tunnel is up and a browser is
+    pointed at it, where on first request the page sat on a blank map."""
+    warm.phase = f"preparing the first map ({mesh.n_cells:,} cells, once per start)"
+    warm.done = warm.total = 0
+    mesh.tree()
+
+
 def _build_in_background(data_path, mesh_path, hfun_path, nx, ny):
     """Serve at once; open the run and its mesh behind a progress page.
 
@@ -396,6 +416,7 @@ def _build_in_background(data_path, mesh_path, hfun_path, nx, ny):
         try:
             if data_path is not None:
                 run = Viewer(data_path, mesh_path, nx=nx, ny=ny)
+                _first_map(warm, run.mesh)
                 mesh = MeshViewer(run.mesh, nx=nx, ny=ny)
                 n_vars = len(run.series.variables("nCells"))
                 sources[0].detail = f"{len(run.series)} steps · {n_vars} cell variables"
@@ -404,6 +425,7 @@ def _build_in_background(data_path, mesh_path, hfun_path, nx, ny):
                 _install(sources[1], mesh, sources)
             else:
                 mesh = MeshViewer(mesh_path, nx=nx, ny=ny)
+                _first_map(warm, mesh.mesh)
                 sources[0].detail = f"{mesh.mesh.path.name} · {mesh.mesh.n_cells:,} cells"
                 _install(sources[0], mesh, sources)
             warm.phase = "ready"

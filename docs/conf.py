@@ -28,7 +28,6 @@ exclude_patterns = [
     "_build",
     "demo/**",
     "benchmarks/**",
-    "mcp-server.md",  # the MCP server project was removed
 ]
 
 myst_enable_extensions = ["colon_fence", "deflist"]
