@@ -548,3 +548,78 @@ def test_the_worker_count_comes_from_the_environment(monkeypatch):
     assert S.series_workers() == max(1, min(S.SERIES_WORKERS, os.cpu_count() or 1))
     monkeypatch.setenv(S.SERIES_WORKERS_ENV, "1")
     assert S.series_workers() == 1
+
+
+def test_a_mesh_of_another_size_is_refused(tmp_path):
+    """A cell index into the wrong mesh draws a believable map of the wrong
+    places: refused before that mesh is built, and per file in a mixed run."""
+    data = write_diag(tmp_path / "history.2012-01-01_00.00.00.nc", 2, 12)
+    right = write_mesh(tmp_path / "two.nc", TWO)
+    wrong = write_mesh(tmp_path / "four.nc", FOUR)
+    with pytest.raises(ValueError, match=r"2 cells but the mesh four\.nc has 4"):
+        Series(data, wrong)
+
+    write_diag(tmp_path / "history.2012-01-02_00.00.00.nc", 4, 24)
+    s = Series(sorted(tmp_path.glob("history.*.nc")), right)
+    try:
+        assert s.values("mslp", 0).shape == (2,)
+        with pytest.raises(ValueError, match="has 4 cells but the mesh two.nc has 2"):
+            s.values("mslp", len(s) - 1)
+    finally:
+        s.close()
+
+
+def _with_xtime(path, stamps, n_cells=2):
+    write_diag(path, n_cells, 6 * n_cells, n_times=len(stamps))
+    with netCDF4.Dataset(path, "a") as nc:
+        nc.createDimension("StrLen", 64)
+        v = nc.createVariable("xtime", "S1", ("Time", "StrLen"))
+        v[:] = np.array([list(t.ljust(64)) for t in stamps], dtype="S1")
+    return path
+
+
+@pytest.mark.parametrize("pooled", [False, True])
+def test_steps_of_one_file_carry_their_own_times(tmp_path, monkeypatch, pooled):
+    """Several steps in one file are dated by `xtime`, not by the name they
+    share; where a time cannot be read, the whole file keeps "+i"."""
+    from gmpas import series as S
+
+    monkeypatch.setattr(S, "SCAN_PROBE_FILES", 1)
+    monkeypatch.setattr(S.Series, "_worth_a_pool", lambda *a, **k: pooled)
+    mesh = write_mesh(tmp_path / "mesh.nc", TWO)
+    a = _with_xtime(tmp_path / "history.2012-01-01_00.00.00.nc",
+                    [f"2012-01-01_{h:02d}:00:00" for h in (0, 6, 12)])
+    b = _with_xtime(tmp_path / "history.2012-01-02_00.00.00.nc",
+                    ["2012-01-02_00:00:00", "2012-01-02_06:00:30"])
+    c = _with_xtime(tmp_path / "history.2012-01-03_00.00.00.nc",
+                    ["2012-01-03_00:00:00", "0000-00-00_00:00:00"])
+    s = Series([a, b, c], mesh)
+    try:
+        assert s.labels == [
+            "2012-01-01 00:00", "2012-01-01 06:00", "2012-01-01 12:00",
+            "2012-01-02 00:00", "2012-01-02 06:00:30",
+            "2012-01-03 00:00 +0", "2012-01-03 00:00 +1"]
+        assert [str(t) for t in s.times[1:5]] == [
+            "2012-01-01 06:00:00", "2012-01-01 12:00:00",
+            "2012-01-02 00:00:00", "2012-01-02 06:00:30"]
+    finally:
+        s.close()
+
+
+def test_a_mesh_file_is_no_time_step(tmp_path):
+    """However the folder is named -- itself, a glob, or the list a shell makes
+    of one -- its grid file is not one of the steps. Files that are all grids,
+    and an init file asked for by name, are still opened."""
+    from gmpas.series import expand
+
+    names = ["output_a.nc", "output_b.nc", "x1.4.grid.nc"]
+    for n in names:
+        (tmp_path / n).touch()
+    want = names[:2]
+    assert [p.name for p in expand([tmp_path])] == want
+    assert [p.name for p in expand([str(tmp_path / "*.nc")])] == want
+    assert [p.name for p in expand([tmp_path / n for n in names])] == want
+    assert [p.name for p in expand([tmp_path / "x1.4.grid.nc"])] == ["x1.4.grid.nc"]
+    (tmp_path / "x1.4.init.nc").touch()
+    both = expand([tmp_path / "x1.4.init.nc", tmp_path / names[0]])
+    assert {p.name for p in both} == {"x1.4.init.nc", "output_a.nc"}

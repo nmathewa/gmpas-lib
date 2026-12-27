@@ -869,3 +869,51 @@ def test_the_values_are_the_files_own(served):
     np.testing.assert_allclose(v.values("t2m / 100", 1, 0), t2m / 100)
     np.testing.assert_allclose(v.values("2*T2M", 1, 0), 2 * t2m)
     np.testing.assert_array_equal(v.values("T2m", 1, 0), t2m)
+
+
+def test_a_frame_its_page_gave_up_on_is_not_read(small_viewer, monkeypatch):
+    """Dragging the time slider leaves a queue of requests nobody waits for:
+    each used to read its step from disk ahead of the one that is wanted."""
+    import socket
+
+    from gmpas import jobs
+
+    srv, base = _serve(small_viewer)
+    drawn, ended = [], []
+    real = small_viewer.view
+
+    def view(*a, **k):
+        go.wait(20)                 # the line: every frame waits here
+        try:
+            got = real(*a, **k)
+            jobs.check_wanted()
+            drawn.append(1)
+            return got
+        finally:
+            ended.append(1)
+
+    go = threading.Event()
+    monkeypatch.setattr(small_viewer, "view", view)
+    var = small_viewer.describe()["variables"][0]["name"]
+    path = f"/api/frame?var={var}&time=0&extent=0,10,0,10&nx=40&ny=30"
+    host, port = srv.server_address[:2]
+    try:
+        left = [socket.create_connection((host, port)) for _ in range(4)]
+        for c in left:
+            c.sendall(f"GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n".encode())
+        got = []
+        waits = threading.Thread(target=lambda: got.append(_get(base + path)))
+        waits.start()
+        time.sleep(0.3)
+        for c in left:
+            c.close()
+        time.sleep(0.2)
+        go.set()
+        waits.join(20)
+        for _ in range(100):
+            if len(ended) == 5:
+                break
+            time.sleep(0.05)
+        assert len(ended) == 5 and len(drawn) == 1 and len(got) == 1
+    finally:
+        srv.shutdown()

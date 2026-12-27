@@ -171,8 +171,32 @@ def _nc_time_axis(v) -> str | None:
     return None
 
 
-def _count_steps(path: str) -> tuple[str, int]:
-    """How many timesteps one file holds. Runs in a worker process.
+def _steps_in(nc) -> tuple[int, list[str] | None]:
+    """How many timesteps an open file holds and, when it holds several, the
+    valid time of each as its `xtime` spells it. None where there is one step
+    (the file name says when) or no usable `xtime`."""
+    # The time dimension is whatever this file names it -- `Time` from the
+    # model core, or `time`/`valid_time` from ncrcat/CDO. Judge it the way
+    # `_point_in` judges it, so the count and the reads agree on which axis
+    # the steps walk.
+    t_axis = _count_time_axis(nc)
+    dim = nc.dimensions.get(t_axis) if t_axis else None
+    n = len(dim) if dim is not None else 1
+    v = nc.variables.get("xtime")
+    if n < 2 or v is None or v.dimensions[0:1] != (t_axis,):
+        return n, None
+    if v.dtype is not str:
+        v.set_auto_mask(False)
+        v.set_auto_chartostring(False)
+        if v.ndim != 2 or v.dtype.kind != "S":
+            return n, None
+        return n, [b"".join(row).decode("ascii", "replace").strip("\0 ") for row in v[:]]
+    return n, [str(t).strip() for t in v[:]] if v.ndim == 1 else None
+
+
+def _count_steps(path: str) -> tuple[str, int, list[str] | None]:
+    """How many timesteps one file holds, and when (`_steps_in`). Runs in a
+    worker process.
 
     The whole of what the scan needs from a file, and a pure function of its
     path -- nothing to keep consistent between workers, which is what makes
@@ -182,15 +206,9 @@ def _count_steps(path: str) -> tuple[str, int]:
 
     try:
         with netCDF4.Dataset(path) as nc:
-            # The time dimension is whatever this file names it -- `Time`
-            # from the model core, or `time`/`valid_time` from ncrcat/CDO.
-            # Judge it the way `_point_in` judges it, so the count and the
-            # reads agree on which axis the steps walk.
-            t_axis = _count_time_axis(nc)
-            dim = nc.dimensions.get(t_axis) if t_axis else None
-            return path, len(dim) if dim is not None else 1
+            return path, *_steps_in(nc)
     except Exception:
-        return path, 1                    # unreadable: leave it as one step
+        return path, 1, None              # unreadable: leave it as one step
 
 
 def _count_time_axis(nc) -> str | None:

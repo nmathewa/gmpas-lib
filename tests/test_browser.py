@@ -280,3 +280,100 @@ def test_a_bad_entry_is_said_and_never_sticks(page):
     # the map's netCDF export is on offer
     assert not page.evaluate("() => document.querySelector('#expnc').disabled")
     assert page.evaluate(ok) and page.js_errors == []
+
+
+def _fresh(page):
+    page.evaluate("""() => { stopPlayback(); $("#clearanim").click();
+        $("#vmin").value=""; $("#vmax").value=""; $("#time").value=0;
+        view={...home}; pick("theta"); }""")
+    page.wait_for_function("() => !drawCtrl && lastRange")
+
+
+def _play(page):
+    """Play what is selected until every frame is in, then pause."""
+    page.evaluate("() => $('#anim').click()")
+    page.wait_for_function(
+        "() => { const e=[...anims.values()].pop(); return e && !e.loading; }")
+    page.evaluate("() => stopPlayback()")
+
+
+def _drawn(page):
+    """The current #data image, as its pixels' data URL."""
+    page.wait_for_function("() => $('#data').complete && $('#data').naturalWidth>0")
+    return page.evaluate("""() => { const i=$("#data"), c=document.createElement("canvas");
+        c.width=i.naturalWidth; c.height=i.naturalHeight;
+        c.getContext("2d").drawImage(i,0,0); return c.toDataURL(); }""")
+
+
+_SHOWN = "() => [boxOf(view), $('#ticks').innerHTML, $('#cblabel').textContent]"
+
+
+def test_a_saved_animation_comes_back_with_its_own_bar_and_view(page):
+    """Replayed from the list after moving on: the range, the bar, the box and
+    the field are the animation's, derived fields too."""
+    _fresh(page)
+    page.evaluate("() => { $('#vmin').value='250'; $('#vmax').value='310';"
+                  " pickDerived('theta - 1'); }")
+    page.wait_for_function("() => !drawCtrl && lastRange && lastRange[0]===250")
+    _play(page)
+    was = page.evaluate(_SHOWN)
+    page.evaluate("() => { $('#vmin').value=''; $('#vmax').value=''; pick('theta'); }")
+    _zoom_in(page)
+    page.wait_for_function("() => !drawCtrl && !redrawTimer")
+    assert page.evaluate("() => $('#ticks').innerHTML") != was[1]
+    page.evaluate("() => { togglePlay([...anims.keys()][0]); stopPlayback(); }")
+    now = page.evaluate(_SHOWN)
+    assert now[1:] == was[1:]
+    assert now[0] == pytest.approx(was[0])
+    assert page.evaluate("() => rendered") == pytest.approx(
+        page.evaluate("() => outset(boxOf(view))"))
+    assert page.evaluate("() => [cur.name, $('#vmin').value, $('#vmax').value]") == [
+        "theta - 1", "250", "310"]
+    # and its frames survive the draws between: played again, they still load
+    page.evaluate("() => { $('#cmap').onchange(); }")
+    page.wait_for_function("() => !drawCtrl")
+    page.wait_for_timeout(200)
+    page.evaluate("() => { togglePlay([...anims.keys()][0]); stopPlayback(); }")
+    _drawn(page)
+    assert page.js_errors == []
+
+
+def test_one_typed_end_of_the_range_holds_through_an_animation(page):
+    """With only a minimum typed, the maximum used to follow each frame, so
+    one colour meant a different value at each step."""
+    _fresh(page)
+    page.evaluate("() => { $('#vmin').value='250'; draw(); }")
+    page.wait_for_function("() => !drawCtrl && lastRange[0]===250")
+    _play(page)
+    ranges = page.evaluate("() => [...anims.values()].pop().heads.map(h => h[0])")
+    assert len(ranges) == 2 and len(set(ranges)) == 1, ranges
+    assert ranges[0].startswith("250.0,")
+    _fresh(page)
+
+
+def test_a_late_frame_does_not_replace_the_step_chosen(page):
+    """A step already loaded is shown at once; the frame still being drawn for
+    the step before used to land on top of it."""
+    _fresh(page)
+    _play(page)
+    page.evaluate("() => { $('#time').value=1; $('#time').oninput({target:$('#time')}); }")
+    want = _drawn(page)
+
+    def late(route):
+        page.wait_for_timeout(500)
+        try:
+            route.continue_()
+        except Exception:           # given up by the page, as it should be
+            pass
+
+    page.route("**/api/frame?*", late)
+    try:
+        page.evaluate("() => { $('#time').value=0; draw();"
+                      " $('#time').value=1; $('#time').oninput({target:$('#time')}); }")
+        page.wait_for_timeout(1500)
+    finally:
+        page.unroute("**/api/frame?*")
+    assert page.evaluate("() => +$('#time').value") == 1
+    assert _drawn(page) == want
+    assert page.js_errors == []
+    _fresh(page)
