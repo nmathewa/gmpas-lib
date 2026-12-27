@@ -327,3 +327,30 @@ def test_edge_normal_reconstruction_recovers_direction_but_halves_magnitude(tmp_
 
     assert zonal == pytest.approx(speed / 2.0)
     assert meridional == pytest.approx(0.0, abs=1e-12)
+
+
+def test_builds_of_one_mesh_at_once_all_end_with_a_whole_cache(tmp_path):
+    """Several gmpas started together on a new mesh each build it. The first
+    to finish is kept: replacing it took files away from under the others."""
+    import shutil
+    from concurrent.futures import ThreadPoolExecutor
+
+    from gmpas.mesh import _put_in_place, _unusable
+
+    path = _random_mesh(tmp_path / "m.nc")
+    _build_to_dir(path, tmp_path / "built")
+    cache = tmp_path / "cache" / "m"
+    cache.parent.mkdir()
+    for _ in range(20):
+        ready = [shutil.copytree(tmp_path / "built", cache.parent / f"m.partial-{i}")
+                 for i in range(6)]
+        with ThreadPoolExecutor(6) as pool:
+            list(pool.map(lambda tmp: _put_in_place(tmp, cache, path), ready))
+        assert [p.name for p in cache.parent.iterdir()] == ["m"]
+        assert _unusable(cache, path) is None
+        (cache / "meta.json").unlink()            # broken: the next round replaces it
+
+    _build_to_dir(path, cache)
+    kept = cache.stat().st_ino
+    _build_to_dir(path, cache)
+    assert cache.stat().st_ino == kept, "a whole cache was replaced"

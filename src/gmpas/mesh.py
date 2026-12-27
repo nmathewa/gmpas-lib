@@ -810,12 +810,42 @@ def _build_to_dir(path: Path, cache: Path, chunk: int = BUILD_CHUNK) -> None:
     finally:
         nc.close()
 
+    _put_in_place(tmp, cache, path)
+
+
+def _put_in_place(tmp: Path, cache: Path, path: Path) -> None:
+    """Make a finished build the cache, whoever else is building the same one.
+
+    Several gmpas started together on a new mesh each build it. The first to
+    finish wins: replacing its cache would take the files away from under a
+    process already opening them.
+    """
     (tmp / "builder").unlink(missing_ok=True)  # a finished cache has no builder
-    if cache.is_symlink():
-        cache.unlink()                        # never follow one into someone else's folder
-    elif cache.exists():
-        shutil.rmtree(cache)
-    tmp.rename(cache)
+    for _ in range(10):
+        # looked at before the check, so a cache that lands after it is met by
+        # the rename below, which fails, and not taken for the broken one
+        there = cache.exists()
+        if _unusable(cache, path) is None:
+            shutil.rmtree(tmp, ignore_errors=True)
+            return
+        try:
+            if cache.is_symlink():
+                cache.unlink()                # never follow one into someone else's folder
+            elif there:
+                # moved aside in one step: no one sees it half removed
+                old = Path(tempfile.mkdtemp(prefix=cache.name + ".partial-",
+                                            dir=cache.parent))
+                try:
+                    cache.rename(old / "old")
+                finally:
+                    shutil.rmtree(old, ignore_errors=True)
+            tmp.rename(cache)
+            return
+        except OSError:
+            # another build moved in between the check and the rename: look again
+            time.sleep(0.05)
+    shutil.rmtree(tmp, ignore_errors=True)
+    raise OSError(f"could not put the mesh cache in place at {cache}")
 
 
 def _unusable(cache: Path, mesh_path: Path | None = None) -> str | None:

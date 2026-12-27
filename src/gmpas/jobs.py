@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable
+from contextlib import contextmanager
 
 from .cache import BuildCache, view_budget
 
@@ -43,7 +44,33 @@ MAX_ERRORS = 16
 
 
 class Cancelled(Exception):
-    """A job was superseded by a request for a different one."""
+    """Work nobody is waiting for any more: a job superseded by a request for
+    a different one, or a request whose client has left."""
+
+
+_request = threading.local()
+
+
+@contextmanager
+def wanted_while(alive: Callable[[], bool]):
+    """While this thread answers one request, `check_wanted` asks `alive`."""
+    _request.alive = alive
+    try:
+        yield
+    finally:
+        _request.alive = None
+
+
+def check_wanted() -> None:
+    """Raise `Cancelled` if this thread's request was given up by its client.
+
+    Called just before a slow step -- a disk read, a view index, both of which
+    requests queue for -- so a page that has moved on leaves no line of
+    abandoned frames ahead of the one it wants. Elsewhere it does nothing.
+    """
+    alive = getattr(_request, "alive", None)
+    if alive is not None and not alive():
+        raise Cancelled()
 
 
 class Jobs:

@@ -9,7 +9,7 @@
 
 **Documentation: [gmpas.readthedocs.io](https://gmpas.readthedocs.io)**
 
-A graphical MPAS (Model for Prediction Across Scales) viewer supports Native Voronoi mesh grid (and UGRID). Additionally any netCDF with lat-lon grid. 
+A graphical MPAS (Model for Prediction Across Scales) viewer supports Native Voronoi mesh grid. Additionally any netCDF with lat-lon grid. 
 
 **[Try the viewer in your browser](https://nmathewa.github.io/gmpas-lib/)** 
 

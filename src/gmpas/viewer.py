@@ -29,6 +29,7 @@ import math
 import os
 import re
 import secrets
+import select
 import socket
 import sys
 import threading
@@ -643,11 +644,15 @@ class Viewer:
         nx, ny = nx or self.nx, ny or self.ny
         key = (*(round(float(v), 6) for v in extent), nx, ny)
         if proj is None:
-            return self._views.get(key, lambda: ViewIndex(self.mesh, extent, nx, ny))
+            return self._views.get(key, lambda: self._index(extent, nx, ny))
         from .projection import make_crs
         pkey = _proj_key(proj)
-        return self._views.get(key + pkey, lambda: ViewIndex(
-            self.mesh, extent, nx, ny, crs=make_crs(*proj)))
+        return self._views.get(key + pkey, lambda: self._index(
+            extent, nx, ny, crs=make_crs(*proj)))
+
+    def _index(self, extent, nx, ny, **crs) -> ViewIndex:
+        _jobs.check_wanted()
+        return ViewIndex(self.mesh, extent, nx, ny, **crs)
 
     def overlay(self, extent, nx=None, ny=None, proj=None) -> bytes:
         nx, ny = nx or self.nx, ny or self.ny
@@ -1602,6 +1607,18 @@ class PageHandler(BaseHTTPRequestHandler):
     def log_message(self, *a):              # keep the console quiet
         pass
 
+    def _client_waits(self) -> bool:
+        """Whether the client is still there: one that has left reads as an
+        end of file, one that waits has nothing to read."""
+        try:
+            if not select.select([self.connection], [], [], 0)[0]:
+                return True
+            return self.connection.recv(1, socket.MSG_PEEK) != b""
+        except ConnectionError:
+            return False
+        except (OSError, ValueError):       # no telling: go on with the answer
+            return True
+
     def end_headers(self):
         # on every response: the page is never framed by another site, a
         # type is never sniffed, and the address -- which may carry the
@@ -2166,7 +2183,9 @@ def _handler(viewer: Viewer, html: str = ""):
                         colours["colour"] = q["colour"]
                     if q.get("proj"):
                         colours["proj"] = _proj_params(q, viewer)
-                    with _frame_slot(_px(q, "nx"), _px(q, "ny")):
+                    with _jobs.wanted_while(self._client_waits), \
+                            _frame_slot(_px(q, "nx"), _px(q, "ny")):
+                        _jobs.check_wanted()       # a big frame waits its turn
                         png, lo, hi = viewer.frame(
                             q["var"], int(q.get("time", 0)), int(q.get("level", 0)),
                             extent, q.get("cmap", "viridis"),
@@ -2331,7 +2350,7 @@ def _handler(viewer: Viewer, html: str = ""):
                     return self._send(json.dumps(out).encode(), "application/json")
                 if url.path == "/api/series" and hasattr(viewer, "series_at_point"):
                     return _serve_series(self, viewer, q)
-            except (BrokenPipeError, ConnectionResetError):
+            except (BrokenPipeError, ConnectionResetError, _jobs.Cancelled):
                 # the page stopped waiting -- it asked for a newer frame -- so
                 # there is nobody to send this one, or an error about it, to
                 return None
@@ -3636,7 +3655,15 @@ $("#showstatic").addEventListener("change", fillVars);
 function pick(name){
   stopPlayback();
   cur = M.variables.find(v=>v.name===name);
-  [...$("#vars").children].forEach(d=>d.classList.toggle("on",d.textContent===name));
+  fieldControls();
+  if(!plotMode()) overlay();
+  ptRefresh();                 // the panel was about the variable we just left
+  draw();
+}
+// The list, sliders and plot kinds as `cur` has them
+function fieldControls(){
+  [...$("#vars").children].forEach(d=>d.classList.toggle("on",
+    !cur.derived && d.textContent===cur.name));
   $("#time").max=M.steps-1; $("#tlab").textContent=M.labels[$("#time").value|0];
   $("#level").max=cur.levels-1; $("#level").value=0; $("#llab").textContent=0;
   // Say which axis the one slider drives. A field with more than one -- ozone
@@ -3647,9 +3674,6 @@ function pick(name){
     ? `${cur.pinned.join(", ")} at 0` : "";
   levelShown();
   fillKinds();
-  if(!plotMode()) overlay();
-  ptRefresh();                 // the panel was about the variable we just left
-  draw();
 }
 // lat/lon only: each variable says which plots it has (GenericViewer.kinds),
 // and the MPAS page, whose variables carry no `kinds`, never shows the menu.
@@ -3762,13 +3786,8 @@ function pickDerived(expr){
   const lv=ops.length && ops.every(v=>v.levels===ops[0].levels && v.dim===ops[0].dim)
     ? ops[0] : null;
   cur = {name: expr, label: expr, static: false, levels: lv ? lv.levels : 1,
-         derived: true};
-  [...$("#vars").children].forEach(d=>d.classList.remove("on"));
-  $("#time").max=M.steps-1; $("#tlab").textContent=M.labels[$("#time").value|0];
-  $("#level").max=cur.levels-1; $("#level").value=0; $("#llab").textContent=0;
-  $("#lname").textContent=(lv && lv.dim) || "level"; $("#lpin").textContent="";
-  levelShown();
-  fillKinds();
+         dim: lv ? lv.dim : null, derived: true};
+  fieldControls();
   ptRefresh();
   overlay(); draw();
 }
@@ -4080,8 +4099,19 @@ function refused(err){
   say(err);
 }
 
+// The frame on screen. draw()'s own image is let go once the next has loaded;
+// an animation's frames belong to its entry and are played again.
+let drawnUrl=null;
+function setFrame(url, own){
+  const img=$("#data"), old=drawnUrl;
+  drawnUrl = own ? url : null;
+  img.onload=()=>{ if(old) URL.revokeObjectURL(old); };
+  img.src=url;
+}
+
 async function draw(){
   if(!cur || HOLD) return;
+  if(playingKey) stopPlayback();     // its next frame would replace this one
   if(plotMode()) return drawPlot();
   // Selecting something new mid-render used to queue behind the render
   // already in flight, so switching variable/time/level while a frame was
@@ -4108,10 +4138,7 @@ async function draw(){
   lastBar = r.headers.get("X-Colorbar") ? JSON.parse(r.headers.get("X-Colorbar")) : null;
   const dr=r.headers.get("X-Data-Range");
   lastData = dr ? dr.split(",").map(Number) : null;
-  const url=URL.createObjectURL(await r.blob());
-  const img=$("#data"), old=img.src;
-  img.onload=()=>{ if(old.startsWith("blob:")) URL.revokeObjectURL(old); };
-  img.src=url;
+  setFrame(URL.createObjectURL(await r.blob()), true);
   rendered=b;
   preview();          // the frame is larger than the window: crop to the view
   lastRange=[lo,hi];
@@ -4633,7 +4660,7 @@ let playingKey=null, animTimer=null;
 let lastRange=null;
 
 function animParams(){
-  return {varName:cur.name, level:$("#level").value, box:boxOf(view),
+  return {varName:cur.name, field:cur, level:$("#level").value, box:boxOf(view),
           cmap:$("#cmap").value, vmin:$("#vmin").value, vmax:$("#vmax").value,
           colour:colourParam()};
 }
@@ -4691,9 +4718,8 @@ async function ensureLoaded(key, params){
   if(anims.has(key)) return anims.get(key);
 
   let resolveFirst;
-  const entry={varName:params.varName, level:params.level, box:params.box,
-              cmap:params.cmap, loading:true, ready:0, total:M.steps,
-              urls:new Array(M.steps)};
+  const entry={...params, loading:true, ready:0, total:M.steps,
+              urls:new Array(M.steps), heads:new Array(M.steps)};
   entry.firstReady=new Promise(res=>{resolveFirst=res});
   entry.resolveFirst=resolveFirst;
   anims.set(key, entry);
@@ -4707,13 +4733,15 @@ async function ensureLoaded(key, params){
 
   // Lock the colour range across the run, resolved once now rather than
   // re-read per frame: autoscaling every frame separately makes the
-  // sequence flicker and stops frames being comparable.
-  let vmin=params.vmin, vmax=params.vmax;
-  if(!vmin && !vmax){
-    if(!lastRange) await draw();
-    [vmin,vmax]=lastRange||[0,1];
+  // sequence flicker and stops frames being comparable. An end that was typed
+  // is kept; only an empty one is taken from the frame on screen.
+  let {vmin, vmax}=params;
+  if(rangeProblem()) vmin=vmax="";         // not applied, as in draw()
+  if(!vmin || !vmax){
+    if(!lastRange || drawCtrl || redrawTimer) await draw();
+    const [lo,hi]=lastRange||[0,1];
+    vmin=vmin||lo; vmax=vmax||hi;
   }
-  entry.vmin=vmin; entry.vmax=vmax;
   animLoad(key, {...params, vmin, vmax, total:entry.total});
   return entry;
 }
@@ -4732,6 +4760,7 @@ async function animLoad(key, params){
       if(params.colour) p.set("colour", params.colour);
       const r=await fetch("api/frame?"+p);
       if(!r.ok) throw new Error((await r.json()).error);
+      entry.heads[i]=["X-Range","X-Colorbar","X-Data-Range"].map(h=>r.headers.get(h));
       urls[i]=URL.createObjectURL(await r.blob());
       await new Promise(res=>{ const im=new Image(); im.onload=im.onerror=res; im.src=urls[i]; });
       if(!anims.has(key)){ urls.forEach(u=>u&&URL.revokeObjectURL(u)); return; }
@@ -4763,6 +4792,19 @@ function stopPlayback(){
   $("#animstate").textContent = entry && entry.loading
     ? `paused \u00b7 ${entry.ready}/${entry.total} frames loaded` : "";
 }
+// One frame of an animation as the map: the image with the range, bar and box
+// it was drawn with. A draw still on its way is for an earlier choice, and
+// would land on top of this one.
+function showFrame(entry, i){
+  if(drawCtrl) drawCtrl.abort();
+  if(redrawTimer){ clearTimeout(redrawTimer); redrawTimer=null; overlay(); }
+  setFrame(entry.urls[i], false);
+  rendered=outset(entry.box); preview();
+  const [range, bar, data]=entry.heads[i];
+  lastBar = bar ? JSON.parse(bar) : null;
+  lastData = data ? data.split(",").map(Number) : null;
+  if(range){ lastRange=range.split(",").map(Number); colorbar(...lastRange); }
+}
 function startPlaybackOf(key){
   const entry=anims.get(key);
   if(!entry) return;
@@ -4778,7 +4820,7 @@ function startPlaybackOf(key){
     if(ready<1) return;
     let i=(+$("#time").value+1)%ready;
     $("#time").value=i; $("#tlab").textContent=M.labels[i];
-    $("#data").src=entry.urls[i];
+    showFrame(entry, i);
     $("#animstate").textContent = entry.loading
       ? `playing \u00b7 ${i+1}/${ready} rendered (of ${entry.total})`
       : `${i+1} / ${entry.total}`;
@@ -4792,29 +4834,40 @@ function startPlaybackOf(key){
 // -- used when picking an animation from the list rather than the one for
 // whatever is currently selected.
 function switchViewToMatch(entry){
-  if(cur?.name!==entry.varName){
-    const v=M.variables.find(x=>x.name===entry.varName);
-    if(v){ cur=v;
-      [...$("#vars").children].forEach(d=>d.classList.toggle("on", d.textContent===entry.varName));
-    }
+  if(P){                             // animations are of the lon/lat map
+    P=null; home=fit(M.home); $("#proj").value=""; $("#projhint").textContent="";
+    if(PT) ptClose();
   }
+  cur=entry.field;
+  shownBefore = cur.derived ? {name:cur.name, derived:true} : null;
+  fieldControls();
+  if(plotMode()){ $("#kind").value="map"; setMode(); layout(); }
   $("#level").value=entry.level; $("#llab").textContent=entry.level;
   $("#cmap").value=entry.cmap;
+  $("#vmin").value=entry.vmin; $("#vmax").value=entry.vmax;
+  ["#vmin","#vmax"].forEach(id=>$(id).classList.toggle("bad", !!rangeProblem()));
+  if(M.colour_options){ COL=JSON.parse(entry.colour||"{}"); COL_OK={...COL}; colourForm(); }
   view=fit(entry.box); clamp();
-  overlay();
+  overlay(); scalebar(); graticule(); ptMark(); ptRefresh();
+  say(cur.label);
 }
 
 async function playKey(key, params){
   if(playingKey===key){ stopPlayback(); return; }
   const entry=await ensureLoaded(key, params);
   await entry.firstReady;
-  if(entry.ready>0 && playingKey!==key) startPlaybackOf(key);
+  // the selection may have moved on while the first frame loaded
+  if(entry.ready>0 && playingKey!==key && animKeyOf(animParams())===key) startPlaybackOf(key);
 }
 function togglePlay(key){
   if(playingKey===key){ stopPlayback(); return; }
   const entry=anims.get(key);
   if(!entry) return;
   switchViewToMatch(entry);
+  // from the step the slider is at, or the first while that one still loads
+  const at=entry.urls[$("#time").value] ? +$("#time").value : 0;
+  $("#time").value=at; $("#tlab").textContent=M.labels[at];
+  if(entry.urls[at]) showFrame(entry, at); else draw();
   startPlaybackOf(key);
 }
 function clearAnim(key){
@@ -4942,17 +4995,18 @@ $("#fps").oninput = ()=>{ if(playingKey) startPlaybackOf(playingKey); };
 let redrawTimer=null;
 function schedule(ms){ stopPlayback(); preview(); scalebar(); graticule(); ptMark();
   clearTimeout(redrawTimer);
-  redrawTimer=setTimeout(()=>{ overlay(); draw(); }, ms); }
+  redrawTimer=setTimeout(()=>{ redrawTimer=null; overlay(); draw(); }, ms); }
 
 $("#time").oninput = e=>{ $("#tlab").textContent=M.labels[e.target.value];
   if(PT){ ptFollow(); if(PT.series) ptChart(); }   // the panel is about a moment
   if(PT && PT.show==="profile" && PT.profile) ptProfFollow();
   // a Hovmöller already holds every step: moving time only moves its marker
   if(plotMode() && $("#kind").value==="hovmoller"){ hovMark(); return; }
-  if(plotMode()){ clearTimeout(redrawTimer); redrawTimer=setTimeout(draw, 120); return; }
+  if(plotMode()){ clearTimeout(redrawTimer); 
+    redrawTimer=setTimeout(()=>{ redrawTimer=null; draw(); }, 120); return; }
   if(playingKey) return;                         // scrubbing during playback
   const entry=anims.get(animKeyOf(animParams()));
-  if(entry && entry.urls[e.target.value]){ $("#data").src=entry.urls[e.target.value]; return; }
+  if(entry && entry.urls[e.target.value]){ showFrame(entry, +e.target.value); return; }
   draw(); };
 $("#level").oninput = e=>{ $("#llab").textContent=e.target.value; stopPlayback();
   // a profile holds every level already: only its marker moves

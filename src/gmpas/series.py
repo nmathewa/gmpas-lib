@@ -40,10 +40,12 @@ from ._reader import (  # noqa: F401  (the pools submit these by this module's n
     _point_in,
     _read_one_file,
     _read_point,
+    _steps_in,
     _warm_worker,
 )
 from .data import find_mesh_beside, plottable, select
-from .mesh import MpasMesh, has_mesh
+from .jobs import check_wanted
+from .mesh import MpasMesh, _header_dims, has_mesh
 from .paths import resolve_path
 
 #: MPAS names output files by valid time: history.2012-02-25_12.00.00.nc.
@@ -61,7 +63,11 @@ def parse_time(path: Path) -> datetime | None:
     without opening a single file -- which matters on a parallel filesystem
     where opening several hundred files is the slowest thing startup does.
     """
-    m = STAMP.search(path.name)
+    return _parse_stamp(path.name)
+
+
+def _parse_stamp(text: str) -> datetime | None:
+    m = STAMP.search(text)
     if m is None:
         return None
     year, month, day, hour, minute, second = m.groups()
@@ -395,15 +401,28 @@ def _data_files(found) -> list[Path]:
 
     `x1.41943042.grid.nc` next to `history.2020-01-28_00.00.00.nc` is where the
     mesh comes from, not a second time step: counted as one, it added a step
-    labelled with its own name. A mesh-named file is left out only when files
-    whose names carry a time are there to be the run; a directory of nothing
-    but an init file is still that file.
+    labelled with its own name. A mesh-named file is left out only when other
+    files are there to be the run; a directory of nothing but an init file is
+    still that file.
     """
     found = list(found)
-    timed = [f for f in found if parse_time(f) is not None]
-    if not timed:
-        return found
-    return [f for f in found if not (_MESH_NAME.search(f.name) and parse_time(f) is None)]
+    return [f for f in found if not _is_mesh_file(f)] or found
+
+
+def _is_mesh_file(path: Path) -> bool:
+    return bool(_MESH_NAME.search(path.name)) and parse_time(path) is None
+
+
+def _without_grids(named: list[Path]) -> list[Path]:
+    """Files given one by one, without a grid or static file among them.
+
+    `dir/*.nc` typed in a shell arrives here as a list, mesh and all. A grid or
+    static file never holds a time step, so it goes when output from the same
+    folder is there; an init file, which is the run's first state, is kept.
+    """
+    output = {f.parent for f in named if not _is_mesh_file(f)}
+    return [f for f in named if not (
+        _is_mesh_file(f) and "init" not in f.name.lower() and f.parent in output)]
 
 
 def expand(paths) -> list[Path]:
@@ -412,6 +431,7 @@ def expand(paths) -> list[Path]:
         paths = [paths]
 
     out: list[Path] = []
+    named: list[Path] = []
     for item in paths:
         p = resolve_path(item)
         if netcdf.is_zarr(p):
@@ -420,13 +440,13 @@ def expand(paths) -> list[Path]:
             out.extend(_data_files(f for f in p.glob("*.nc") if not is_sidecar(f)))
         elif any(ch in str(item) for ch in "*?["):
             base = p.parent
-            out.extend(sorted(f for f in base.glob(Path(str(item)).name)
-                              if not is_sidecar(f)))
+            out.extend(_data_files(sorted(f for f in base.glob(Path(str(item)).name)
+                                          if not is_sidecar(f))))
         else:
-            out.append(p)
+            named.append(p)
 
     seen, unique = set(), []
-    for p in out:
+    for p in out + _without_grids(named):
         if p not in seen:
             seen.add(p)
             unique.append(p)
@@ -439,8 +459,10 @@ def expand(paths) -> list[Path]:
 def label_of(path: Path) -> str:
     """A human-readable valid time, or the filename if it carries none."""
     when = parse_time(path)
-    if when is None:
-        return path.stem
+    return path.stem if when is None else _spell_time(when)
+
+
+def _spell_time(when: datetime) -> str:
     return when.strftime("%Y-%m-%d %H:%M" if when.second == 0
                          else "%Y-%m-%d %H:%M:%S")
 
@@ -459,6 +481,19 @@ def order(paths: list[Path]) -> list[Path]:
     if all(t is not None for t in times.values()):
         return sorted(paths, key=lambda p: (times[p], p.name))
     return sorted(paths, key=lambda p: p.name)
+
+
+def _check_mesh_fits(mesh: Path, data: Path, ds) -> None:
+    """Refuse a mesh of another size before its geometry is built: a cell
+    index into the wrong mesh draws a plausible map of the wrong places."""
+    have = int(ds.sizes.get("nCells", -1))
+    if have < 0 or not mesh.exists():
+        return                            # nothing on cells, or load() says it
+    with netcdf.LOCK:
+        want, _ = _header_dims(mesh)
+    if want >= 0 and want != have:
+        raise ValueError(f"{data.name} has {have:,} cells but the mesh "
+                         f"{mesh.name} has {want:,}: pass the mesh this run used")
 
 
 class Series:
@@ -501,6 +536,7 @@ class Series:
             first = self._open_first()
 
         if mesh_path:
+            _check_mesh_fits(resolve_path(mesh_path), self.files[0], first)
             self.mesh = MpasMesh.load(resolve_path(mesh_path))
         elif has_mesh(first):
             self.mesh = MpasMesh.load(self.files[0])
@@ -532,6 +568,13 @@ class Series:
         first_t = _first_time_axis(first)
         self._counts = {self.files[0]: int(first.sizes.get(first_t, 1))
                         if first_t else 1}
+        #: valid time per step, for a file that holds several and says so
+        self._stamps: dict[Path, list[datetime]] = {}
+        if self._counts[self.files[0]] > 1:
+            import netCDF4
+
+            with self._lock, netCDF4.Dataset(self.files[0]) as nc:
+                self._note_stamps(self._stamps, self.files[0], *_steps_in(nc))
         self.steps, self.labels = self._axis()
         self.scanning = False
 
@@ -558,10 +601,20 @@ class Series:
         for path in self.files:
             n = self._counts.get(path, 1)
             base = label_of(path)
+            stamps = self._stamps.get(path)
             for i in range(n):
                 steps.append((path, i))
-                labels.append(base if n == 1 else f"{base} +{i}")
+                labels.append(_spell_time(stamps[i]) if stamps
+                              else base if n == 1 else f"{base} +{i}")
         return steps, labels
+
+    @staticmethod
+    def _note_stamps(into: dict, path: Path, n: int, stamps) -> None:
+        """Keep a file's own times, all of them or none: a step with no
+        readable time among dated ones could not be placed on the axis."""
+        when = [_parse_stamp(t) for t in stamps or ()]
+        if len(when) == n and all(t is not None for t in when):
+            into[path] = when
 
     def _open_first(self) -> xr.Dataset:
         """The first file that actually opens, dropping any that do not.
@@ -632,12 +685,12 @@ class Series:
         request waits no longer than a single dimension read -- and the whole
         point of the parallel path is that it takes the lock not at all.
         """
-        counts = dict(self._counts)
+        counts, stamps = dict(self._counts), dict(self._stamps)
         todo = [p for p in self.files if p not in counts]
         with timing.step("series.scan", files=len(self.files)) as t:
             probe = todo[:SCAN_PROBE_FILES]
             started = _time.monotonic()
-            if not self._scan_serial(probe, counts):
+            if not self._scan_serial(probe, counts, stamps):
                 return                                 # the Series is going away
             per_open = (_time.monotonic() - started) / max(1, len(probe))
 
@@ -647,16 +700,16 @@ class Series:
             done = False
             if parallel:
                 try:
-                    done = self._scan_parallel(rest, counts, workers)
+                    done = self._scan_parallel(rest, counts, stamps, workers)
                 except BrokenProcessPool:
                     pass                  # no workers here; read them in turn
             if self._stop_scan.is_set():
                 return
-            if not done and not self._scan_serial(rest, counts):
+            if not done and not self._scan_serial(rest, counts, stamps):
                 return
             t.note(opened=len(todo), workers=workers if parallel else 1,
                    per_open_ms=round(per_open * 1000, 2))
-        self._counts = counts
+        self._counts, self._stamps = counts, stamps
         # plain assignment, so a reader mid-request keeps a consistent list
         self.steps, self.labels = self._axis()
         self.scanning = False
@@ -677,7 +730,7 @@ class Series:
         saved = len(rest) * per_open * (1 - 1 / workers)
         return saved > (0.0 if self.readers.is_warm else POOL_START_SECONDS)
 
-    def _scan_serial(self, todo, counts) -> bool:
+    def _scan_serial(self, todo, counts, stamps) -> bool:
         """Count each file here, under the lock. False if asked to stop."""
         import netCDF4
 
@@ -686,14 +739,14 @@ class Series:
                 return False
             try:
                 with self._lock, netCDF4.Dataset(path) as nc:
-                    t_axis = _count_time_axis(nc)
-                    dim = nc.dimensions.get(t_axis) if t_axis else None
-                    counts[path] = len(dim) if dim is not None else 1
+                    n, said = _steps_in(nc)
+                counts[path] = n
+                self._note_stamps(stamps, path, n, said)
             except Exception:
                 counts[path] = 1          # unreadable: leave it as one step
         return True
 
-    def _scan_parallel(self, todo, counts, workers: int) -> bool:
+    def _scan_parallel(self, todo, counts, stamps, workers: int) -> bool:
         """Count the files in worker processes. False to fall back to serial.
 
         The point is not really that it finishes sooner, though it does. It is
@@ -720,8 +773,9 @@ class Series:
                         for f in futures:
                             f.cancel()
                         return False
-                    name, steps = future.result()
+                    name, steps, said = future.result()
                     counts[by_name[name]] = steps
+                    self._note_stamps(stamps, by_name[name], steps, said)
             except BrokenProcessPool:
                 self.readers.discard(pool)
                 for f in futures:
@@ -777,12 +831,14 @@ class Series:
 
     @property
     def times(self) -> list[datetime | None]:
-        """Valid time per step, read from the filenames -- no file opened."""
-        return [parse_time(path) for path, _ in self.steps]
+        """Valid time per step: from the file name, or from `xtime` where one
+        file holds several -- read by the scan, so no file is opened here."""
+        return [self._stamps[path][i] if path in self._stamps else parse_time(path)
+                for path, i in self.steps]
 
     @property
     def dated(self) -> bool:
-        """Whether every file carries a parseable timestamp."""
+        """Whether every step carries a parseable time."""
         return all(t is not None for t in self.times)
 
     @property
@@ -845,10 +901,15 @@ class Series:
             if cached is not None:
                 self._values.move_to_end(key)
                 return cached
+            check_wanted()                # the wait for the lock can be long
             path, local = self.steps[step]
             ds = self._dataset(path)
             if var not in ds:
                 raise KeyError(f"{var!r} not in {path.name}")
+            cells = ds[var].sizes.get("nCells", self.mesh.n_cells)
+            if cells != self.mesh.n_cells:
+                raise ValueError(f"{path.name} has {cells:,} cells but the mesh "
+                                 f"{self.mesh.path.name} has {self.mesh.n_cells:,}")
             arr = select(ds[var], time=local, level=level, sel=sel)
             if keep:
                 self._remember(key, arr)
