@@ -134,10 +134,10 @@ def _info(args) -> int:
     print(f"cells     : {mesh.n_cells:,}")
     print(f"edges     : {mesh.n_edges:,}")
     print(f"kind      : {'global' if mesh.is_global else 'regional'} "
-          f"({mesh.coverage * 100:.1f}% of its sphere)")
+          f"(covering {mesh.coverage * 100:.1f}%)")
     lo, hi, la, lb = mesh.extent
     print(f"extent    : lon {lo:.2f} .. {hi:.2f}, lat {la:.2f} .. {lb:.2f}")
-    print(f"cell size : {width.min():.1f} .. {width.max():.1f} km "
+    print(f"cell size : ~{width.min():.1f} to ~{width.max():.1f} km "
           f"(ratio {width.max() / width.min():.1f}x)")
     print(f"radius    : {mesh.sphere_radius:,.0f} m")
     if series is not None and series.n_files > 1:

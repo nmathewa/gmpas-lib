@@ -6,12 +6,13 @@ A graphical MPAS (Model for Prediction Across Scales) viewer supports Native Vor
 
 ```bash
 pip install gmpas
-gmpas view /path/to/run/
+gmpas view /path/to/run/history.*.nc
 ```
 
 | install | what it brings |
 | --- | --- |
 | `pip install gmpas` | gmpas viewer  |
+| `pip install gmpas-tools` | remapping and mesh preparation (experimental) |
 | in a conda environment, from source | `conda env create -f environment.yml && conda activate gmpas && pip install -e . --no-deps` |
 
 <video width="100%" autoplay loop muted playsinline controls>
