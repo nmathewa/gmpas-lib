@@ -1,6 +1,6 @@
 # gmpas
 
-A graphical MPAS (Model for Prediction Across Scales) viewer supports Native Voronoi mesh grid (and UGRID). Additionally any netCDF with lat-lon grid. 
+A graphical MPAS (Model for Prediction Across Scales) viewer supports Native Voronoi mesh grid.
 
 **[Try the viewer in your browser](https://nmathewa.github.io/gmpas-lib/)** 
 
@@ -84,7 +84,7 @@ MPAS-A output with 55 vertical levels:
 :hidden:
 
 Overview <self>
-netCDF viewer <viewer>
+Viewer <viewer>
 Scripting <chat>
 ```
 
