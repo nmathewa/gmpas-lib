@@ -1,8 +1,7 @@
-# netCDF viewer
+# Viewer
 
 ```bash
 gmpas view /path/to/run/
-gmpas view reanalysis.nc    # or any netcdf file(s)
 gmpas info history.2012-02-25_12.00.00.nc
 gmpas plot history.2012-02-25_12.00.00.nc precipw -o pw.png
 ```
